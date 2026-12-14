@@ -1,6 +1,6 @@
 #!/bin/sh
 # Dev only: creates tiny dummy video files (2 s black) for well-known titles so Emby fetches real artwork.
-# Run from the repo root while the emby-dev container is up; existing files are left alone.
+# Run while the emby-dev container is up; existing files are left alone.
 set -eu
 
 MOVIES="The Matrix (1999)|Inception (2010)|Blade Runner 2049 (2017)|Interstellar (2014)|The Dark Knight (2008)|\

@@ -25,6 +25,9 @@ namespace ArtworkOptimizer
         /// <summary>Saving state regularly means a crash doesn't make the next run re-encode already optimized JPEGs.</summary>
         private const int SaveStateEvery = 25;
 
+        /// <summary>State prefix for a PNG that was only downscaled (compression off): done only while compression stays off.</summary>
+        private const string ScaledOnly = "scaled:";
+
         public static LibraryOptimizer Create(IApplicationHost host) => new LibraryOptimizer(host.Resolve<ILibraryManager>(),
             host.Resolve<ILibraryMonitor>(), host.Resolve<IFfmpegManager>(), host.Resolve<IApplicationPaths>(), host.Resolve<ILogManager>());
 
@@ -77,7 +80,7 @@ namespace ArtworkOptimizer
                     }
                     catch (Exception ex)
                     {
-                        run.Failed++;
+                        run.Result.Failed++;
                         _logger.ErrorException("Failed to process item {0}", ex, ids[i]);
                     }
                     progress.Report(100.0 * (i + 1) / ids.Length);
@@ -85,9 +88,10 @@ namespace ArtworkOptimizer
             }
             finally
             {
+                var r = run.Result;
                 _logger.Info("{0}: {1} images {2} ({3:N1} MB -> {4:N1} MB), {5} below threshold, {6} already done, {7} skipped, {8} remote (not downloaded yet), {9} failed.",
-                    run.DryRun ? "Dry run finished" : "Finished", run.Optimized, run.DryRun ? "would be optimized" : "optimized",
-                    run.BytesBefore / 1048576.0, run.BytesAfter / 1048576.0, run.BelowThreshold, run.AlreadyDone, run.Skipped, run.Remote, run.Failed);
+                    run.DryRun ? "Dry run finished" : "Finished", r.Optimized, run.DryRun ? "would be optimized" : "optimized",
+                    r.BytesBefore / 1048576.0, r.BytesAfter / 1048576.0, r.BelowThreshold, r.AlreadyDone, r.Skipped, r.Remote, r.Failed);
                 if (!run.DryRun) SaveState(run);
             }
             return run.Result;
@@ -110,7 +114,7 @@ namespace ArtworkOptimizer
                     }
                     catch (Exception ex)
                     {
-                        run.Failed++;
+                        run.Result.Failed++;
                         _logger.ErrorException("Failed to optimize {0} image of {1}: {2}", ex, image.Type, item.Name, image.Path);
                     }
                 }
@@ -130,7 +134,7 @@ namespace ArtworkOptimizer
             }
             catch (Exception ex)
             {
-                run.Failed++;
+                run.Result.Failed++;
                 _logger.ErrorException("Failed to save image info of {0}", ex, item.Name);
             }
         }
@@ -138,14 +142,14 @@ namespace ArtworkOptimizer
         /// <summary>Optimizes one image. Returns true when the item's image info was modified and must be saved.</summary>
         private async Task<bool> ProcessImageAsync(BaseItem item, ItemImageInfo image, Run run, CancellationToken ct)
         {
-            if (!image.IsLocalFile) { run.Remote++; return false; }
+            if (!image.IsLocalFile) { run.Result.Remote++; return false; }
 
             var file = new FileInfo(image.Path);
             // Replacing a symlink would turn it into a regular file and leave the shared target untouched.
-            if (!file.Exists || file.LinkTarget != null) { run.Skipped++; return false; }
+            if (!file.Exists || file.LinkTarget != null) { run.Result.Skipped++; return false; }
             string signature = Signature(file);
             // A dry run changes nothing, so a file shared by several items would be evaluated (and counted) repeatedly.
-            if (run.DryRun && !run.DryRunSeen.Add(file.FullName)) { run.AlreadyDone++; return false; }
+            if (run.DryRun && !run.DryRunSeen.Add(file.FullName)) { run.Result.AlreadyDone++; return false; }
 
             // Reading the header of every file (also done ones) costs a small read per image and run; it's what lets
             // a lowered size limit reach files that were optimized before.
@@ -155,9 +159,10 @@ namespace ArtworkOptimizer
 
             // Done files are only re-processed when they exceed the current (possibly lowered) size limits,
             // so already optimized JPEGs aren't re-encoded again.
-            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature && !oversized)
+            if (!oversized && run.Processed.TryGetValue(file.FullName, out var done)
+                && (done == signature || (done == ScaledOnly + signature && !run.Options.CompressPng)))
             {
-                run.AlreadyDone++;
+                run.Result.AlreadyDone++;
                 // Another item may share this file and still carry the pre-optimization date/size.
                 if (run.DryRun || image.DateModified.UtcDateTime == file.LastWriteTimeUtc) return false;
                 SetImageInfo(image, file, header);
@@ -165,7 +170,7 @@ namespace ArtworkOptimizer
             }
 
             string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, maxWidth, run.Options, ct);
-            if (temp == null) { run.Skipped++; return false; }
+            if (temp == null) { run.Result.Skipped++; return false; }
 
             try
             {
@@ -174,7 +179,7 @@ namespace ArtworkOptimizer
                 // the still-oversized file be re-encoded on every run.
                 if (!oversized && after > before * (1 - run.MinSavings))
                 {
-                    run.BelowThreshold++;
+                    run.Result.BelowThreshold++;
                     run.Processed[file.FullName] = signature; // not saved in a dry run
                     return false;
                 }
@@ -188,21 +193,22 @@ namespace ArtworkOptimizer
                     if (!file.Exists || Signature(file) != signature)
                     {
                         // Emby (or the user) replaced the image while we worked on it: keep theirs, retry next run.
-                        run.Skipped++;
+                        run.Result.Skipped++;
                         return false;
                     }
                     ReplaceFile(temp, file.FullName);
                     file.Refresh();
                     SetImageInfo(image, file, newHeader);
-                    // A PNG that was only downscaled (compression off) isn't done: turning compression on later must reach it.
-                    if (header.Kind == ImageKind.Jpeg || run.Options.CompressPng) run.Processed[file.FullName] = Signature(file);
+                    // A PNG that was only downscaled is marked as such: turning compression on later must still reach it.
+                    bool scaledOnly = header.Kind == ImageKind.Png && !run.Options.CompressPng;
+                    run.Processed[file.FullName] = (scaledOnly ? ScaledOnly : "") + Signature(file);
                     if (++run.ReplacedSinceSave >= SaveStateEvery) SaveState(run);
                 }
 
-                run.Optimized++;
-                run.BytesBefore += before;
-                run.BytesAfter += after;
-                run.AddToCategory(category, before, after);
+                run.Result.Optimized++;
+                run.Result.BytesBefore += before;
+                run.Result.BytesAfter += after;
+                run.Result.AddToCategory(category, before, after);
                 _logger.Info("{0} {1} [{2}] {3}x{4} -> {5}x{6}, {7:N0} KB -> {8:N0} KB ({9:P0}): {10}",
                     verb, item.Name, image.Type, header.Width, header.Height, newHeader.Width, newHeader.Height,
                     before / 1024.0, after / 1024.0, 1 - (double)after / before, file.FullName);
@@ -289,10 +295,9 @@ namespace ArtworkOptimizer
         public long BytesAfter { get; set; }
     }
 
-    /// <summary>Counters of one run, plus totals per image category (as named on the settings page). Sent as-is to the page.</summary>
+    /// <summary>Counters of one run, plus totals per image category (keyed by <see cref="MaxWidths"/> property name). Sent as-is to the page.</summary>
     public class RunResult
     {
-        public bool DryRun { get; set; }
         public int Optimized { get; set; }
         public int BelowThreshold { get; set; }
         public int AlreadyDone { get; set; }
@@ -312,12 +317,11 @@ namespace ArtworkOptimizer
         }
     }
 
-    /// <summary>
-    /// Working state of one run. Extends the result so the counters can be updated directly; only the
-    /// <see cref="RunResult"/> part is returned, so the processed-files map isn't kept alive after the run.
-    /// </summary>
-    internal sealed class Run : RunResult
+    /// <summary>Working state of one run. Only <see cref="Result"/> is returned, so the processed-files map isn't kept alive after the run.</summary>
+    internal sealed class Run
     {
+        public readonly RunResult Result = new RunResult();
+        public bool DryRun;
         public double MinSavings;
         public PluginConfiguration Options;
         public ImageOptimizer Optimizer;
@@ -325,19 +329,5 @@ namespace ArtworkOptimizer
         public Dictionary<string, string> Processed;
         public HashSet<string> DryRunSeen = new HashSet<string>();
         public int ReplacedSinceSave;
-
-        public RunResult Result
-        {
-            get
-            {
-                var result = new RunResult
-                {
-                    DryRun = DryRun, Optimized = Optimized, BelowThreshold = BelowThreshold, AlreadyDone = AlreadyDone,
-                    Skipped = Skipped, Remote = Remote, Failed = Failed, BytesBefore = BytesBefore, BytesAfter = BytesAfter,
-                };
-                foreach (var c in Categories) result.Categories[c.Key] = c.Value;
-                return result;
-            }
-        }
     }
 }

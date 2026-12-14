@@ -92,7 +92,7 @@ namespace ArtworkOptimizer
                     Progress = _progress,
                     Cancelled = _cancelled,
                     Error = _error,
-                    FinishedAt = _running ? null : _finishedAt,
+                    FinishedAt = _finishedAt,
                     Result = _result,
                 };
             }

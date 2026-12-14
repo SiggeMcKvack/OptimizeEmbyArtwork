@@ -35,18 +35,18 @@ namespace ArtworkOptimizer
         public int Disc { get; set; } = 1000;
         public int Other { get; set; } = 3840;
 
-        /// <summary>Display name of the image's category (as on the settings page) and its max width; 0 or less = no limit.</summary>
+        /// <summary>The image's category (name of its max width property) and that max width; 0 or less = no limit.</summary>
         public (string Category, int MaxWidth) For(ImageType type, int width, int height) => type switch
         {
             // Posters, people and albums are portrait or square; episode stills are landscape.
-            ImageType.Primary => width > height ? ("Episode stills", EpisodeStill) : ("Posters", Poster),
-            ImageType.Backdrop => ("Backdrops", Backdrop),
-            ImageType.Thumb => ("Thumbs", Thumb),
-            ImageType.Logo => ("Logos", Logo),
-            ImageType.Art => ("Art", Art),
-            ImageType.Banner => ("Banners", Banner),
-            ImageType.Disc => ("Discs", Disc),
-            _ => ("Other images", Other),
+            ImageType.Primary => width > height ? (nameof(EpisodeStill), EpisodeStill) : (nameof(Poster), Poster),
+            ImageType.Backdrop => (nameof(Backdrop), Backdrop),
+            ImageType.Thumb => (nameof(Thumb), Thumb),
+            ImageType.Logo => (nameof(Logo), Logo),
+            ImageType.Art => (nameof(Art), Art),
+            ImageType.Banner => (nameof(Banner), Banner),
+            ImageType.Disc => (nameof(Disc), Disc),
+            _ => (nameof(Other), Other),
         };
     }
 }

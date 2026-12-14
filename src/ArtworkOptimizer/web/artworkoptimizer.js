@@ -99,7 +99,8 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         }).sort(function (a, b) {
             return (b.before - b.after) - (a.before - a.after); // largest savings first
         }).forEach(function (c) {
-            resultElem.appendChild(listItem(c.name, images(c.images) + ', ' + sizes(c.before, c.after)));
+            var label = view.querySelector('[data-width="' + c.name + '"]').getAttribute('label');
+            resultElem.appendChild(listItem(label, images(c.images) + ', ' + sizes(c.before, c.after)));
         });
         resultElem.appendChild(listItem('Not changed',
             result.BelowThreshold + ' below min. savings · ' + result.AlreadyDone + ' already done · ' + result.Skipped +
@@ -164,12 +165,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         // Only the newest poll chain continues, so a request still in flight can't start a second one.
         var generation = instance.pollGeneration = (instance.pollGeneration || 0) + 1;
         ApiClient.getJSON(ApiClient.getUrl(DryRunUrl)).then(function (status) {
-            if (instance.paused || generation !== instance.pollGeneration) return;
+            if (generation !== instance.pollGeneration) return;
             renderStatus(instance.view, status);
             if (status.IsRunning) instance.pollTimer = setTimeout(instance.poll.bind(instance), PollMs);
         }, function () {
             // A failed request (e.g. a network blip) must not leave the page stuck on "Running": try again.
-            if (instance.paused || generation !== instance.pollGeneration) return;
+            if (generation !== instance.pollGeneration) return;
             instance.view.querySelector('.dryRunStatus').textContent = 'Could not get the dry run status; retrying…';
             instance.pollTimer = setTimeout(instance.poll.bind(instance), RetryMs);
         });
@@ -177,7 +178,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
 
     View.prototype.onResume = function (options) {
         BaseView.prototype.onResume.apply(this, arguments);
-        this.paused = false;
         var view = this.view;
         ApiClient.getPluginConfiguration(PluginId).then(function (config) {
             fillForm(view, config);
@@ -187,7 +187,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
 
     View.prototype.onPause = function () {
         BaseView.prototype.onPause.apply(this, arguments);
-        this.paused = true;
+        this.pollGeneration = (this.pollGeneration || 0) + 1; // drops responses still in flight
         clearTimeout(this.pollTimer);
     };
 

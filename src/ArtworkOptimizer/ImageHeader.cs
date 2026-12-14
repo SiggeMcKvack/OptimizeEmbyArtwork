@@ -24,7 +24,7 @@ namespace ArtworkOptimizer
             using var s = new BufferedStream(File.OpenRead(path));
             var h = new ImageHeader();
             var sig = new byte[8];
-            if (s.Read(sig, 0, 8) < 8) return h;
+            if (s.ReadAtLeast(sig, 8, false) < 8) return h;
 
             if (sig[0] == 0xFF && sig[1] == 0xD8)
             {
@@ -34,7 +34,7 @@ namespace ArtworkOptimizer
             else if (sig[0] == 0x89 && sig[1] == (byte)'P' && sig[2] == (byte)'N' && sig[3] == (byte)'G')
             {
                 var ihdr = new byte[16];
-                if (s.Read(ihdr, 0, 16) == 16 && ihdr[4] == 'I' && ihdr[5] == 'H' && ihdr[6] == 'D' && ihdr[7] == 'R')
+                if (s.ReadAtLeast(ihdr, 16, false) == 16 && ihdr[4] == 'I' && ihdr[5] == 'H' && ihdr[6] == 'D' && ihdr[7] == 'R')
                 {
                     h.Kind = ImageKind.Png;
                     h.Width = BigEndian(ihdr, 8);
@@ -60,7 +60,7 @@ namespace ArtworkOptimizer
                 int len = (s.ReadByte() << 8) | s.ReadByte();
                 if (len < 2) return;
                 var seg = new byte[len - 2];
-                if (s.Read(seg, 0, seg.Length) != seg.Length) return;
+                if (s.ReadAtLeast(seg, seg.Length, false) != seg.Length) return;
 
                 bool isSof = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
                 if (isSof && seg.Length >= 6)

@@ -65,6 +65,8 @@ Copy `dist/ArtworkOptimizer.dll` to Emby's `/config/plugins/` and restart. Linux
 
 ```sh
 cd dev && docker compose up -d && python3 setup.py   # wizard + Movies/TV libraries, prints API token
+sh make-media.sh                                     # dummy movies/episodes so Emby fetches real artwork
+cd .. && docker build --output dev/config/plugins . && docker restart emby-dev   # install the plugin
 ```
 
-Put test media in `dev/media/movies` and `dev/media/tv`.
+Or put your own test media in `dev/media/movies` and `dev/media/tv`.
