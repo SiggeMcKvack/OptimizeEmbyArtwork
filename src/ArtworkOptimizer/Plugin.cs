@@ -85,6 +85,7 @@ namespace ArtworkOptimizer
             options.DryRunButton = null;
             options.DryRunStatus = null;
             options.DryRunResults = null;
+            options.CompressionCaption = null;
             lock (_optionsLock)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_optionsPath));
@@ -102,102 +103,105 @@ namespace ArtworkOptimizer
     {
         public override string EditorTitle => "Artwork Optimizer";
 
+        // Dry run first, so it's at the top of the page. Display-only: refilled every time the page is shown and
+        // cleared before saving.
+
+        [DisplayName("Dry run")]
+        [Description("Previews what the Optimize artwork task would do with the settings on this page, unsaved changes included. Changes nothing.")]
+        public ButtonItem DryRunButton { get; set; }
+
+        [DisplayName("Result")]
+        public StatusItem DryRunStatus { get; set; }
+
+        [DisplayName("Result per image type")]
+        public GenericItemList DryRunResults { get; set; }
+
+        public CaptionItem CompressionCaption { get; set; } = new CaptionItem("Compression");
+
+        [DisplayName("Compress JPEG")]
+        [Description("Recompress JPEGs with mozjpeg. When off, JPEGs are only re-encoded when they are downscaled.")]
+        public bool CompressJpeg { get; set; } = true;
+
         [DisplayName("JPEG quality")]
-        [Description("mozjpeg quality, 50-100. 85 is visually transparent for artwork.")]
+        [Description("mozjpeg quality, 50-100. 85 is visually transparent for artwork. Also used for downscaled JPEGs.")]
         [MinValue(50), MaxValue(100)]
         public int JpegQuality { get; set; } = 85;
+
+        [DisplayName("Compress PNG")]
+        [Description("Recompress PNGs losslessly with oxipng. When off, PNGs are only touched when they are downscaled.")]
+        public bool CompressPng { get; set; } = true;
+
+        [DisplayName("PNG compression level")]
+        [Description("oxipng level, 0-6. Higher is smaller but much slower; 3 is a good balance.")]
+        [MinValue(0), MaxValue(6)]
+        public int PngLevel { get; set; } = 3;
 
         [DisplayName("Minimum savings (%)")]
         [Description("Only replace a file when the optimized version is at least this much smaller. Downscaled images are always replaced.")]
         [MinValue(0), MaxValue(90)]
         public int MinSavingsPercent { get; set; } = 5;
 
-        // Max sizes, one group per image type. Defaults are sized for 4K displays.
+        [DisplayName("Maximum width (px)")]
+        [Description("Wider images are scaled down; the height follows the aspect ratio. Never upscales. 0 = no limit. Downscaling replaces the file: raising a limit later doesn't bring the resolution back.")]
+        public MaxWidths MaxWidth { get; set; } = new MaxWidths();
+    }
+
+    /// <summary>Maximum width per image type; shown as one group. Defaults are sized for 4K displays.</summary>
+    public class MaxWidths : EditableObjectBase
+    {
+        public override string EditorTitle => "Maximum width (px)";
 
         [DisplayName("Posters")]
         [Description("Portrait or square primary images: movie, series and season posters, people, albums.")]
-        public SizeLimit Poster { get; set; } = new SizeLimit(1200, 1800);
+        [MinValue(0), MaxValue(20000)]
+        public int Poster { get; set; } = 1200;
 
         [DisplayName("Episode stills")]
         [Description("Landscape primary images, such as episode stills.")]
-        public SizeLimit EpisodeStill { get; set; } = new SizeLimit(1920, 1080);
+        [MinValue(0), MaxValue(20000)]
+        public int EpisodeStill { get; set; } = 1920;
 
         [DisplayName("Backdrops")]
-        public SizeLimit Backdrop { get; set; } = new SizeLimit(3840, 2160);
+        [MinValue(0), MaxValue(20000)]
+        public int Backdrop { get; set; } = 3840;
 
         [DisplayName("Thumbs")]
-        public SizeLimit Thumb { get; set; } = new SizeLimit(1920, 1080);
+        [MinValue(0), MaxValue(20000)]
+        public int Thumb { get; set; } = 1920;
 
         [DisplayName("Logos")]
-        public SizeLimit Logo { get; set; } = new SizeLimit(1600, 800);
+        [MinValue(0), MaxValue(20000)]
+        public int Logo { get; set; } = 1600;
 
         [DisplayName("Art")]
-        public SizeLimit Art { get; set; } = new SizeLimit(1920, 1080);
+        [MinValue(0), MaxValue(20000)]
+        public int Art { get; set; } = 1920;
 
         [DisplayName("Banners")]
-        public SizeLimit Banner { get; set; } = new SizeLimit(2000, 370);
+        [MinValue(0), MaxValue(20000)]
+        public int Banner { get; set; } = 2000;
 
         [DisplayName("Discs")]
-        public SizeLimit Disc { get; set; } = new SizeLimit(1000, 1000);
+        [MinValue(0), MaxValue(20000)]
+        public int Disc { get; set; } = 1000;
 
         [DisplayName("Other images")]
         [Description("Any other image type, e.g. screenshots, box art, menus.")]
-        public SizeLimit Other { get; set; } = new SizeLimit(3840, 2160);
-
-        // Dry run section. Display-only: refilled every time the page is shown and cleared before saving.
-
-        [DisplayName("Dry run")]
-        [Description("Previews what the Optimize artwork task would do with the settings on this page, unsaved changes included. Changes nothing; can take a while on large libraries.")]
-        public ButtonItem DryRunButton { get; set; }
-
-        [DisplayName("Result")]
-        public StatusItem DryRunStatus { get; set; }
-
-        [DisplayName("Largest savings")]
-        public GenericItemList DryRunResults { get; set; }
-
-        /// <summary>Box an image of the given type and size must fit in. A side &lt;= 0 means no limit.</summary>
-        public (int Width, int Height) MaxSize(ImageType type, int width, int height)
-        {
-            var limit = type switch
-            {
-                // Posters, people and albums are portrait or square; episode stills are landscape.
-                ImageType.Primary => width > height ? EpisodeStill : Poster,
-                ImageType.Backdrop => Backdrop,
-                ImageType.Thumb => Thumb,
-                ImageType.Logo => Logo,
-                ImageType.Art => Art,
-                ImageType.Banner => Banner,
-                ImageType.Disc => Disc,
-                _ => Other,
-            };
-            return (limit?.Width ?? 0, limit?.Height ?? 0);
-        }
-    }
-
-    /// <summary>Maximum size for one image type; shown as its own group in the settings page.</summary>
-    public class SizeLimit : EditableObjectBase
-    {
-        public SizeLimit()
-        {
-        }
-
-        public SizeLimit(int width, int height)
-        {
-            Width = width;
-            Height = height;
-        }
-
-        public override string EditorTitle => "Max size";
-
-        [DisplayName("Max width (px)")]
-        [Description("Images are scaled down to fit, never up. 0 = no limit. Downscaling replaces the file: raising a limit later doesn't bring the resolution back.")]
         [MinValue(0), MaxValue(20000)]
-        public int Width { get; set; }
+        public int Other { get; set; } = 3840;
 
-        [DisplayName("Max height (px)")]
-        [Description("0 = no limit.")]
-        [MinValue(0), MaxValue(20000)]
-        public int Height { get; set; }
+        /// <summary>Display name of the image's category (as on the settings page) and its max width; 0 or less = no limit.</summary>
+        public (string Category, int MaxWidth) For(ImageType type, int width, int height) => type switch
+        {
+            // Posters, people and albums are portrait or square; episode stills are landscape.
+            ImageType.Primary => width > height ? ("Episode stills", EpisodeStill) : ("Posters", Poster),
+            ImageType.Backdrop => ("Backdrops", Backdrop),
+            ImageType.Thumb => ("Thumbs", Thumb),
+            ImageType.Logo => ("Logos", Logo),
+            ImageType.Art => ("Art", Art),
+            ImageType.Banner => ("Banners", Banner),
+            ImageType.Disc => ("Discs", Disc),
+            _ => ("Other images", Other),
+        };
     }
 }

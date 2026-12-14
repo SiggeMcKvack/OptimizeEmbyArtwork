@@ -47,7 +47,6 @@ namespace ArtworkOptimizer
             var run = new Run
             {
                 DryRun = dryRun,
-                Quality = Math.Clamp(options.JpegQuality, 50, 100),
                 MinSavings = Math.Clamp(options.MinSavingsPercent, 0, 90) / 100.0,
                 Options = options,
             };
@@ -150,8 +149,8 @@ namespace ArtworkOptimizer
             // Reading the header of every file (also done ones) costs a small read per image and run; it's what lets
             // a lowered size limit reach files that were optimized before.
             var header = ImageHeader.Read(file.FullName);
-            var (maxWidth, maxHeight) = run.Options.MaxSize(image.Type, header.Width, header.Height);
-            bool oversized = ImageOptimizer.Scale(header.Width, header.Height, maxWidth, maxHeight) < 1.0;
+            var (category, maxWidth) = run.Options.MaxWidth.For(image.Type, header.Width, header.Height);
+            bool oversized = ImageOptimizer.Scale(header.Width, maxWidth) < 1.0;
 
             // Done files are only re-processed when they exceed the current (possibly lowered) size limits,
             // so already optimized JPEGs aren't re-encoded again.
@@ -164,7 +163,7 @@ namespace ArtworkOptimizer
                 return true;
             }
 
-            string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, maxWidth, maxHeight, run.Quality, ct);
+            string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, maxWidth, run.Options, ct);
             if (temp == null) { run.Skipped++; return false; }
 
             try
@@ -194,19 +193,15 @@ namespace ArtworkOptimizer
                     ReplaceFile(temp, file.FullName);
                     file.Refresh();
                     SetImageInfo(image, file, newHeader);
-                    run.Processed[file.FullName] = Signature(file);
+                    // A PNG that was only downscaled (compression off) isn't done: turning compression on later must reach it.
+                    if (header.Kind == ImageKind.Jpeg || run.Options.CompressPng) run.Processed[file.FullName] = Signature(file);
                     if (++run.ReplacedSinceSave >= SaveStateEvery) SaveState(run);
                 }
 
                 run.Optimized++;
                 run.BytesBefore += before;
                 run.BytesAfter += after;
-                run.AddChange(new ImageChange
-                {
-                    ItemName = item.Name, Type = image.Type.ToString(),
-                    OldWidth = header.Width, OldHeight = header.Height, NewWidth = newHeader.Width, NewHeight = newHeader.Height,
-                    BytesBefore = before, BytesAfter = after,
-                });
+                run.AddToCategory(category, before, after);
                 _logger.Info("{0} {1} [{2}] {3}x{4} -> {5}x{6}, {7:N0} KB -> {8:N0} KB ({9:P0}): {10}",
                     verb, item.Name, image.Type, header.Width, header.Height, newHeader.Width, newHeader.Height,
                     before / 1024.0, after / 1024.0, 1 - (double)after / before, file.FullName);
@@ -286,28 +281,26 @@ namespace ArtworkOptimizer
 
     }
 
-    public sealed class ImageChange
+    public sealed class CategoryTotals
     {
-        public string ItemName, Type;
-        public int OldWidth, OldHeight, NewWidth, NewHeight;
+        public int Images;
         public long BytesBefore, BytesAfter;
     }
 
-    /// <summary>Counters of one run plus the images with the largest savings.</summary>
+    /// <summary>Counters of one run, plus totals per image category (as named on the settings page).</summary>
     public class RunResult
     {
-        private const int TopChangesKept = 15;
-
         public bool DryRun;
         public int Optimized, BelowThreshold, AlreadyDone, Skipped, Remote, Failed;
         public long BytesBefore, BytesAfter;
-        public List<ImageChange> TopChanges { get; } = new List<ImageChange>();
+        public Dictionary<string, CategoryTotals> Categories { get; } = new Dictionary<string, CategoryTotals>();
 
-        internal void AddChange(ImageChange change)
+        internal void AddToCategory(string category, long before, long after)
         {
-            TopChanges.Add(change);
-            TopChanges.Sort((a, b) => (b.BytesBefore - b.BytesAfter).CompareTo(a.BytesBefore - a.BytesAfter));
-            if (TopChanges.Count > TopChangesKept) TopChanges.RemoveAt(TopChanges.Count - 1);
+            if (!Categories.TryGetValue(category, out var totals)) Categories[category] = totals = new CategoryTotals();
+            totals.Images++;
+            totals.BytesBefore += before;
+            totals.BytesAfter += after;
         }
     }
 
@@ -317,7 +310,6 @@ namespace ArtworkOptimizer
     /// </summary>
     internal sealed class Run : RunResult
     {
-        public int Quality;
         public double MinSavings;
         public PluginOptions Options;
         public ImageOptimizer Optimizer;
@@ -335,7 +327,7 @@ namespace ArtworkOptimizer
                     DryRun = DryRun, Optimized = Optimized, BelowThreshold = BelowThreshold, AlreadyDone = AlreadyDone,
                     Skipped = Skipped, Remote = Remote, Failed = Failed, BytesBefore = BytesBefore, BytesAfter = BytesAfter,
                 };
-                result.TopChanges.AddRange(TopChanges);
+                foreach (var c in Categories) result.Categories[c.Key] = c.Value;
                 return result;
             }
         }

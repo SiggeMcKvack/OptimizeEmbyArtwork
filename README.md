@@ -6,7 +6,8 @@ schedule: preview with the dry run (below), then run it manually or add a trigge
 Each run:
 
 1. Downscales oversized images with Emby's bundled ffmpeg (Lanczos, never upscales).
-2. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (visually lossless; strips non-essential metadata).
+2. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (visually lossless; strips
+   non-essential metadata). Each can be turned off; images are then only touched when they need downscaling.
 3. Replaces the file when it shrinks by at least the minimum-savings threshold (default 5%), or always when it was
    downscaled. The swap is atomic and skipped if Emby changed the file meanwhile.
 4. Updates the image's modified date and dimensions in Emby's DB so cache tags change.
@@ -24,26 +25,27 @@ in advance** in each library's settings (Emby then downloads during library scan
 
 Plugins → Artwork Optimizer:
 
-- **Run dry run** button: previews what the task would do with the settings on the page, unsaved changes included.
-  Runs in the background, changes nothing and can be cancelled. Reopen the page to see progress; when done it shows a
-  summary and the 15 largest savings, and each image that would change is in the server log. The last result is kept
-  until Emby restarts.
-- **JPEG quality** (85) and **minimum savings %** (5).
-- **Max width/height per image type.** Images are scaled down to fit inside the box, never up. 0 means no limit for
-  that side. Lowering a limit re-processes only the images that exceed it. A downscale is always applied, even below
-  the minimum savings. Downscaling is permanent: raising a limit later does not restore replaced files.
+- **Run dry run** (top of the page): previews what the task would do with the settings on the page, unsaved changes
+  included. Runs in the background, changes nothing and can be cancelled. Reopen the page to see progress; when done
+  it shows the total, one row per image type and what wasn't changed. Each image that would change is in the server
+  log. The last result is kept until Emby restarts.
+- **Compression:** Compress JPEG (on), JPEG quality (85; also used for downscaled JPEGs), Compress PNG (on), PNG
+  compression level (oxipng 0-6, default 3), minimum savings % (5).
+- **Maximum width per image type.** Wider images are scaled down; the height follows the aspect ratio, never upscales.
+  0 means no limit. Lowering a limit re-processes only the images that exceed it. A downscale is always applied, even
+  below the minimum savings. Downscaling is permanent: raising a limit later does not restore replaced files.
   Defaults, sized for 4K:
 
-| Image type | Default max |
+| Image type | Default max width |
 |---|---|
-| Poster: portrait or square primary (posters, people, albums) | 1200×1800 |
-| Episode still: landscape primary | 1920×1080 |
-| Backdrop | 3840×2160 |
-| Thumb, Art | 1920×1080 |
-| Logo | 1600×800 |
-| Banner | 2000×370 |
-| Disc | 1000×1000 |
-| Other | 3840×2160 |
+| Posters: portrait or square primary (posters, people, albums) | 1200 |
+| Episode stills: landscape primary | 1920 |
+| Backdrops | 3840 |
+| Thumbs, Art | 1920 |
+| Logos | 1600 |
+| Banners | 2000 |
+| Discs | 1000 |
+| Other images | 3840 |
 
 ## Build
 

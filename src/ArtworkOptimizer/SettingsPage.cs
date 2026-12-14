@@ -114,28 +114,41 @@ namespace ArtworkOptimizer
             }
             else if (result == null)
             {
-                _options.DryRunStatus = new StatusItem("Dry run", "Not run since Emby started.", ItemStatus.Unavailable);
+                _options.DryRunStatus = new StatusItem("Dry run",
+                    "Previews what the Optimize artwork task would do with the settings below, unsaved changes included. Changes nothing.",
+                    ItemStatus.Unavailable);
             }
             else
             {
-                double mb = 1024 * 1024;
-                string saved = result.BytesBefore > 0 ? $" ({1 - (double)result.BytesAfter / result.BytesBefore:P0} smaller)" : "";
                 _options.DryRunStatus = new StatusItem("Dry run",
-                    $"Finished {dryRun.FinishedAt:yyyy-MM-dd HH:mm}: {result.Optimized} images would change, " +
-                    $"{result.BytesBefore / mb:N1} MB -> {result.BytesAfter / mb:N1} MB{saved}. " +
-                    $"{result.BelowThreshold} below minimum savings, {result.AlreadyDone} already done, {result.Skipped} skipped, " +
-                    $"{result.Remote} not downloaded yet, {result.Failed} failed. Each image that would change is in the server log.",
+                    $"Finished {dryRun.FinishedAt:yyyy-MM-dd HH:mm}: {result.Optimized} images would change, {Sizes(result.BytesBefore, result.BytesAfter)}. " +
+                    "Each image is listed in the server log.",
                     result.Failed > 0 ? ItemStatus.Warning : ItemStatus.Succeeded);
             }
 
-            _options.DryRunResults = new GenericItemList((result?.TopChanges ?? Enumerable.Empty<ImageChange>()).Select(c =>
-                new GenericListItem(IconNames.photo_size_select_large,
-                    $"{c.ItemName} · {c.Type}",
-                    $"{c.OldWidth}x{c.OldHeight} -> {c.NewWidth}x{c.NewHeight}, {c.BytesBefore / 1024:N0} KB -> {c.BytesAfter / 1024:N0} KB")
+            var rows = new GenericItemList();
+            if (result != null && !dryRun.IsRunning)
+            {
+                foreach (var c in result.Categories.OrderByDescending(c => c.Value.BytesBefore - c.Value.BytesAfter))
                 {
-                    IconMode = ItemListIconMode.SmallRegular,
-                    Status = ItemStatus.None,
-                }));
+                    rows.Add(Row(IconNames.photo_size_select_large, c.Key,
+                        $"{c.Value.Images} images, {Sizes(c.Value.BytesBefore, c.Value.BytesAfter)}"));
+                }
+                rows.Add(Row(IconNames.info, "Not changed",
+                    $"{result.BelowThreshold} below min. savings · {result.AlreadyDone} already done · {result.Skipped} skipped · " +
+                    $"{result.Remote} not downloaded yet · {result.Failed} failed"));
+            }
+            _options.DryRunResults = rows;
+        }
+
+        private static GenericListItem Row(IconNames icon, string primary, string secondary) =>
+            new GenericListItem(icon, primary, secondary) { IconMode = ItemListIconMode.SmallRegular, Status = ItemStatus.None };
+
+        private static string Sizes(long before, long after)
+        {
+            const double mb = 1024 * 1024;
+            string smaller = before > 0 ? $" ({1 - (double)after / before:P0} smaller)" : "";
+            return $"{before / mb:N1} MB → {after / mb:N1} MB{smaller}";
         }
     }
 

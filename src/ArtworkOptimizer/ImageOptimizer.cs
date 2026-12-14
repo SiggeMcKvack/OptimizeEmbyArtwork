@@ -37,20 +37,15 @@ namespace ArtworkOptimizer
             return new ImageOptimizer(ffmpegPath, cjpeg, oxipng, workDir);
         }
 
-        /// <summary>Downscale factor (at most 1) to fit inside the box; a side &lt;= 0 means no limit. Never upscales.</summary>
-        public static double Scale(int width, int height, int maxWidth, int maxHeight)
-        {
-            double scale = 1.0;
-            if (maxWidth > 0) scale = Math.Min(scale, (double)maxWidth / width);
-            if (maxHeight > 0) scale = Math.Min(scale, (double)maxHeight / height);
-            return scale;
-        }
+        /// <summary>Downscale factor (at most 1) for a max width; &lt;= 0 means no limit. Never upscales.</summary>
+        public static double Scale(int width, int maxWidth) => maxWidth > 0 && width > maxWidth ? (double)maxWidth / width : 1.0;
 
         /// <summary>
         /// Writes an optimized copy of <paramref name="source"/> to a temp file and returns its path, or null when the
-        /// image is not one this plugin handles. The caller owns (and deletes) the returned file.
+        /// image is not one this plugin handles or there is nothing to do (no downscale needed and compression of its
+        /// format is turned off). The caller owns (and deletes) the returned file.
         /// </summary>
-        public async Task<string> OptimizeAsync(string source, ImageHeader header, int maxWidth, int maxHeight, int quality, CancellationToken ct)
+        public async Task<string> OptimizeAsync(string source, ImageHeader header, int maxWidth, PluginOptions options, CancellationToken ct)
         {
             if (header.Kind == ImageKind.Unsupported || header.Width <= 0 || header.Height <= 0) return null;
             if (header.Kind == ImageKind.Jpeg)
@@ -61,7 +56,9 @@ namespace ArtworkOptimizer
                     || System.Text.Encoding.ASCII.GetString(header.IccProfile, 16, 4) != "RGB ")) return null;
             }
 
-            double scale = Scale(header.Width, header.Height, maxWidth, maxHeight);
+            double scale = Scale(header.Width, maxWidth);
+            bool compress = header.Kind == ImageKind.Jpeg ? options.CompressJpeg : options.CompressPng;
+            if (scale >= 1.0 && !compress) return null;
             string size = scale < 1.0
                 ? $"{Math.Max(1, (int)Math.Round(header.Width * scale))}:{Math.Max(1, (int)Math.Round(header.Height * scale))}"
                 : null;
@@ -78,7 +75,8 @@ namespace ArtworkOptimizer
                     string filter = size == null ? null : $"scale={size}:flags=lanczos+accurate_rnd+full_chroma_int";
                     await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-pix_fmt", "rgb24", "-c:v", "ppm", ppm), ct);
                     output = Temp(".jpg");
-                    var args = new List<string> { "-quality", quality.ToString(), "-outfile", output };
+                    // Downscaled JPEGs have to be encoded anyway, so they always go through mozjpeg.
+                    var args = new List<string> { "-quality", Math.Clamp(options.JpegQuality, 50, 100).ToString(), "-outfile", output };
                     if (header.IccProfile != null)
                     {
                         string icc = Temp(".icc");
@@ -97,10 +95,18 @@ namespace ArtworkOptimizer
                         // oxipng drops the alpha channel again if the image turns out fully opaque.
                         input = Temp(".scaled.png");
                         string filter = $"format=rgba,premultiply=inplace=1,scale={size}:flags=lanczos+accurate_rnd+full_chroma_int,unpremultiply=inplace=1";
-                        await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-c:v", "png", input), ct);
+                        await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-c:v", "png", "-compression_level", "9", "-pred", "mixed", input), ct);
                     }
-                    output = Temp(".png");
-                    await RunAsync(_oxipng, new[] { "-q", "-o", "3", "--strip", "safe", "--alpha", "--out", output, input }, ct);
+                    if (compress)
+                    {
+                        output = Temp(".png");
+                        string level = Math.Clamp(options.PngLevel, 0, 6).ToString();
+                        await RunAsync(_oxipng, new[] { "-q", "-o", level, "--strip", "safe", "--alpha", "--out", output, input }, ct);
+                    }
+                    else
+                    {
+                        output = input; // downscaled only
+                    }
                 }
                 temps.Remove(output);
                 return output;
