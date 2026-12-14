@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+  <!-- Plugin thumbnail for Emby's Plugins page. Render: rsvg-convert -w 800 -h 450 thumb.svg -o thumb.png -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f4c5c"/>
+      <stop offset="1" stop-color="#16243b"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset="1" stop-color="#f08a5d"/>
+    </linearGradient>
+    <clipPath id="card">
+      <rect x="280" y="140" width="240" height="170" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <rect width="800" height="450" fill="url(#bg)"/>
+
+  <!-- Picture card -->
+  <g clip-path="url(#card)">
+    <rect x="280" y="140" width="240" height="170" fill="url(#sky)"/>
+    <circle cx="465" cy="188" r="22" fill="#fff6d8"/>
+    <path d="M280 310 L355 222 L405 272 L440 238 L520 310 Z" fill="#2a7f62"/>
+    <path d="M280 310 L355 222 L380 252 L330 310 Z" fill="#23694f"/>
+  </g>
+  <rect x="280" y="140" width="240" height="170" rx="18" fill="none" stroke="#ffffff" stroke-width="8"/>
+
+  <!-- Arrows pressing in on the corners: smaller artwork -->
+  <g fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M195 75 L255 125 M215 125 L255 125 L255 85"/>
+    <path d="M605 75 L545 125 M585 125 L545 125 L545 85"/>
+    <path d="M195 375 L255 325 M215 325 L255 325 L255 365"/>
+    <path d="M605 375 L545 325 M585 325 L545 325 L545 365"/>
+  </g>
+</svg>

@@ -23,7 +23,7 @@ in advance** in each library's settings (Emby then downloads during library scan
 
 ## Settings
 
-Plugins → Artwork Optimizer:
+Dashboard sidebar → Advanced → **Artwork Optimizer** (also under Plugins):
 
 - **Run dry run** (top of the page): previews what the task would do with the settings on the page, unsaved changes
   included. Runs in the background, changes nothing and can be cancelled. Reopen the page to see progress; when done

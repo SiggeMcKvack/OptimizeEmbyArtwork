@@ -11,6 +11,7 @@ using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Attributes;
+using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Plugins.UI;
@@ -21,7 +22,7 @@ namespace ArtworkOptimizer
     /// Uses its own settings page (instead of BasePluginSimpleUI) because the simple UI can't handle button commands,
     /// which the dry run needs.
     /// </summary>
-    public class Plugin : BasePlugin, IHasUIPages
+    public class Plugin : BasePlugin, IHasUIPages, IHasThumbImage
     {
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -52,6 +53,10 @@ namespace ArtworkOptimizer
         public override Guid Id => new Guid("6f0c2c1e-7a3b-4b8e-9a51-3f4d2b8a9c11");
 
         public IReadOnlyCollection<IPluginUIPageController> UIPageControllers { get; }
+
+        public ImageFormat ThumbImageFormat => ImageFormat.Png;
+
+        public Stream GetThumbImage() => GetType().Assembly.GetManifestResourceStream("thumb.png");
 
         public DryRunner DryRun { get; }
 

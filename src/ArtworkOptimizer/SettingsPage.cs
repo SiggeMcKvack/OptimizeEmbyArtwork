@@ -21,7 +21,15 @@ namespace ArtworkOptimizer
         public SettingsPageController(Plugin plugin)
         {
             _plugin = plugin;
-            PageInfo = new PluginPageInfo { Name = "Settings", DisplayName = plugin.Name, IsMainConfigPage = true, EnableInMainMenu = false };
+            PageInfo = new PluginPageInfo
+            {
+                Name = "Settings",
+                DisplayName = plugin.Name,
+                IsMainConfigPage = true,
+                EnableInMainMenu = true, // server sidebar, "Advanced" section
+                MenuSection = "advanced",
+                MenuIcon = "photo_size_select_large",
+            };
         }
 
         public PluginPageInfo PageInfo { get; }
