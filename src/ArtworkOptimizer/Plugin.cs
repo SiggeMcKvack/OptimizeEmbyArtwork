@@ -12,6 +12,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Attributes;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Plugins.UI;
 
 namespace ArtworkOptimizer
@@ -31,12 +32,14 @@ namespace ArtworkOptimizer
 
         private readonly string _optionsPath;
         private readonly object _optionsLock = new object();
+        private readonly ILogger _logger;
 
         public Plugin(IApplicationHost applicationHost, IApplicationPaths paths)
         {
             Instance = this;
+            _logger = applicationHost.Resolve<ILogManager>().GetLogger("ArtworkOptimizer");
             _optionsPath = Path.Combine(paths.PluginConfigurationsPath, "Artwork Optimizer.json");
-            DryRun = new DryRunner(() => LibraryOptimizer.Create(applicationHost));
+            DryRun = new DryRunner(() => LibraryOptimizer.Create(applicationHost), _logger);
             UIPageControllers = new IPluginUIPageController[] { new SettingsPageController(this) };
         }
 
@@ -52,16 +55,26 @@ namespace ArtworkOptimizer
 
         public DryRunner DryRun { get; }
 
-        /// <summary>Current saved settings (a fresh copy on every call).</summary>
+        /// <summary>
+        /// Current saved settings (a fresh copy on every call). An unreadable file falls back to the defaults, so the
+        /// settings page still opens and saving there repairs it.
+        /// </summary>
         public PluginOptions Options
         {
             get
             {
                 lock (_optionsLock)
                 {
-                    return File.Exists(_optionsPath)
-                        ? JsonSerializer.Deserialize<PluginOptions>(File.ReadAllText(_optionsPath), JsonOptions) ?? new PluginOptions()
-                        : new PluginOptions();
+                    try
+                    {
+                        if (File.Exists(_optionsPath))
+                            return JsonSerializer.Deserialize<PluginOptions>(File.ReadAllText(_optionsPath), JsonOptions) ?? new PluginOptions();
+                    }
+                    catch (Exception ex) when (ex is JsonException || ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        _logger.ErrorException("Could not read {0}; using default settings", ex, _optionsPath);
+                    }
+                    return new PluginOptions();
                 }
             }
         }

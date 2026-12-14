@@ -44,7 +44,7 @@ namespace ArtworkOptimizer
         /// </summary>
         public async Task<RunResult> RunAsync(PluginOptions options, bool dryRun, IProgress<double> progress, CancellationToken cancellationToken)
         {
-            var run = new RunResult
+            var run = new Run
             {
                 DryRun = dryRun,
                 Quality = Math.Clamp(options.JpegQuality, 50, 100),
@@ -90,10 +90,10 @@ namespace ArtworkOptimizer
                     run.BytesBefore / 1048576.0, run.BytesAfter / 1048576.0, run.BelowThreshold, run.AlreadyDone, run.Skipped, run.Remote, run.Failed);
                 if (!run.DryRun) SaveState(run);
             }
-            return run;
+            return run.Result;
         }
 
-        private async Task ProcessItemAsync(BaseItem item, RunResult run, CancellationToken ct)
+        private async Task ProcessItemAsync(BaseItem item, Run run, CancellationToken ct)
         {
             bool changed = false;
             try
@@ -122,7 +122,7 @@ namespace ArtworkOptimizer
             }
         }
 
-        private void SaveItem(BaseItem item, RunResult run)
+        private void SaveItem(BaseItem item, Run run)
         {
             try
             {
@@ -136,7 +136,7 @@ namespace ArtworkOptimizer
         }
 
         /// <summary>Optimizes one image. Returns true when the item's image info was modified and must be saved.</summary>
-        private async Task<bool> ProcessImageAsync(BaseItem item, ItemImageInfo image, RunResult run, CancellationToken ct)
+        private async Task<bool> ProcessImageAsync(BaseItem item, ItemImageInfo image, Run run, CancellationToken ct)
         {
             if (!image.IsLocalFile) { run.Remote++; return false; }
 
@@ -203,7 +203,7 @@ namespace ArtworkOptimizer
                 run.BytesAfter += after;
                 run.AddChange(new ImageChange
                 {
-                    ItemName = item.Name, Type = image.Type.ToString(), Path = file.FullName,
+                    ItemName = item.Name, Type = image.Type.ToString(),
                     OldWidth = header.Width, OldHeight = header.Height, NewWidth = newHeader.Width, NewHeight = newHeader.Height,
                     BytesBefore = before, BytesAfter = after,
                 });
@@ -268,7 +268,7 @@ namespace ArtworkOptimizer
             return new Dictionary<string, string>();
         }
 
-        private void SaveState(RunResult run)
+        private void SaveState(Run run)
         {
             run.ReplacedSinceSave = 0;
             string path = run.StatePath;
@@ -288,13 +288,13 @@ namespace ArtworkOptimizer
 
     public sealed class ImageChange
     {
-        public string ItemName, Type, Path;
+        public string ItemName, Type;
         public int OldWidth, OldHeight, NewWidth, NewHeight;
         public long BytesBefore, BytesAfter;
     }
 
     /// <summary>Counters of one run plus the images with the largest savings.</summary>
-    public sealed class RunResult
+    public class RunResult
     {
         private const int TopChangesKept = 15;
 
@@ -303,20 +303,41 @@ namespace ArtworkOptimizer
         public long BytesBefore, BytesAfter;
         public List<ImageChange> TopChanges { get; } = new List<ImageChange>();
 
-        internal int Quality;
-        internal double MinSavings;
-        internal PluginOptions Options;
-        internal ImageOptimizer Optimizer;
-        internal string StatePath;
-        internal Dictionary<string, string> Processed;
-        internal HashSet<string> DryRunSeen = new HashSet<string>();
-        internal int ReplacedSinceSave;
-
         internal void AddChange(ImageChange change)
         {
             TopChanges.Add(change);
             TopChanges.Sort((a, b) => (b.BytesBefore - b.BytesAfter).CompareTo(a.BytesBefore - a.BytesAfter));
             if (TopChanges.Count > TopChangesKept) TopChanges.RemoveAt(TopChanges.Count - 1);
+        }
+    }
+
+    /// <summary>
+    /// Working state of one run. Extends the result so the counters can be updated directly; only the
+    /// <see cref="RunResult"/> part is returned, so the processed-files map isn't kept alive after the run.
+    /// </summary>
+    internal sealed class Run : RunResult
+    {
+        public int Quality;
+        public double MinSavings;
+        public PluginOptions Options;
+        public ImageOptimizer Optimizer;
+        public string StatePath;
+        public Dictionary<string, string> Processed;
+        public HashSet<string> DryRunSeen = new HashSet<string>();
+        public int ReplacedSinceSave;
+
+        public RunResult Result
+        {
+            get
+            {
+                var result = new RunResult
+                {
+                    DryRun = DryRun, Optimized = Optimized, BelowThreshold = BelowThreshold, AlreadyDone = AlreadyDone,
+                    Skipped = Skipped, Remote = Remote, Failed = Failed, BytesBefore = BytesBefore, BytesAfter = BytesAfter,
+                };
+                result.TopChanges.AddRange(TopChanges);
+                return result;
+            }
         }
     }
 }

@@ -25,8 +25,9 @@ in advance** in each library's settings (Emby then downloads during library scan
 Plugins → Artwork Optimizer:
 
 - **Run dry run** button: previews what the task would do with the settings on the page, unsaved changes included.
-  Runs in the background and changes nothing. The page shows progress, a summary and the 15 largest savings; every
-  image is listed in the server log. The last result is kept until Emby restarts.
+  Runs in the background, changes nothing and can be cancelled. Reopen the page to see progress; when done it shows a
+  summary and the 15 largest savings, and each image that would change is in the server log. The last result is kept
+  until Emby restarts.
 - **JPEG quality** (85) and **minimum savings %** (5).
 - **Max width/height per image type.** Images are scaled down to fit inside the box, never up. 0 means no limit for
   that side. Lowering a limit re-processes only the images that exceed it. A downscale is always applied, even below
