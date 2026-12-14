@@ -1,6 +1,9 @@
 # Artwork Optimizer for Emby
 
-Scheduled task (**Library → Optimize artwork**, daily 03:00) that shrinks artwork for all library items:
+Scheduled task (**Library → Optimize artwork**) that shrinks artwork for all library items. It ships without a
+schedule: preview with the dry run (below), then run it manually or add a trigger under Scheduled Tasks.
+
+Each run:
 
 1. Downscales oversized images with Emby's bundled ffmpeg (Lanczos, never upscales).
 2. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (visually lossless; strips non-essential metadata).
@@ -21,7 +24,9 @@ in advance** in each library's settings (Emby then downloads during library scan
 
 Plugins → Artwork Optimizer:
 
-- **Dry run** (on by default): only logs what it would do.
+- **Run dry run** button: previews what the task would do with the settings on the page, unsaved changes included.
+  Runs in the background and changes nothing. The page shows progress, a summary and the 15 largest savings; every
+  image is listed in the server log. The last result is kept until Emby restarts.
 - **JPEG quality** (85) and **minimum savings %** (5).
 - **Max width/height per image type.** Images are scaled down to fit inside the box, never up. 0 means no limit for
   that side. Lowering a limit re-processes only the images that exceed it. A downscale is always applied, even below

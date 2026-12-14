@@ -180,7 +180,7 @@ namespace ArtworkOptimizer
                 }
                 // Rewriting an unchanged binary would briefly hold it open for writing, which can make exec fail (ETXTBSY).
                 if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
-                string tmp = target + ".tmp";
+                string tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp"; // the task and a dry run may extract at once
                 File.WriteAllBytes(tmp, bytes);
                 File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                     | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);

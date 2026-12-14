@@ -1,18 +1,43 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Emby.Web.GenericEdit;
+using Emby.Web.GenericEdit.Elements;
+using Emby.Web.GenericEdit.Elements.List;
 using MediaBrowser.Common;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Attributes;
-using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Plugins.UI;
 
 namespace ArtworkOptimizer
 {
-    public class Plugin : BasePluginSimpleUI<PluginOptions>
+    /// <summary>
+    /// Uses its own settings page (instead of BasePluginSimpleUI) because the simple UI can't handle button commands,
+    /// which the dry run needs.
+    /// </summary>
+    public class Plugin : BasePlugin, IHasUIPages
     {
-        public Plugin(IApplicationHost applicationHost) : base(applicationHost)
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            IgnoreReadOnlyProperties = true, // skips EditableObjectBase's UI metadata
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, // skips the cleared dry run display fields
+        };
+
+        private readonly string _optionsPath;
+        private readonly object _optionsLock = new object();
+
+        public Plugin(IApplicationHost applicationHost, IApplicationPaths paths)
         {
             Instance = this;
+            _optionsPath = Path.Combine(paths.PluginConfigurationsPath, "Artwork Optimizer.json");
+            DryRun = new DryRunner(() => LibraryOptimizer.Create(applicationHost));
+            UIPageControllers = new IPluginUIPageController[] { new SettingsPageController(this) };
         }
 
         public static Plugin Instance { get; private set; }
@@ -23,16 +48,46 @@ namespace ArtworkOptimizer
 
         public override Guid Id => new Guid("6f0c2c1e-7a3b-4b8e-9a51-3f4d2b8a9c11");
 
-        public PluginOptions Options => GetOptions();
+        public IReadOnlyCollection<IPluginUIPageController> UIPageControllers { get; }
+
+        public DryRunner DryRun { get; }
+
+        /// <summary>Current saved settings (a fresh copy on every call).</summary>
+        public PluginOptions Options
+        {
+            get
+            {
+                lock (_optionsLock)
+                {
+                    return File.Exists(_optionsPath)
+                        ? JsonSerializer.Deserialize<PluginOptions>(File.ReadAllText(_optionsPath), JsonOptions) ?? new PluginOptions()
+                        : new PluginOptions();
+                }
+            }
+        }
+
+        public void SaveOptions(PluginOptions options)
+        {
+            options = Clone(options);
+            options.DryRunButton = null;
+            options.DryRunStatus = null;
+            options.DryRunResults = null;
+            lock (_optionsLock)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_optionsPath));
+                string tmp = _optionsPath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(options, JsonOptions));
+                File.Move(tmp, _optionsPath, true);
+            }
+        }
+
+        public static PluginOptions Clone(PluginOptions options) =>
+            JsonSerializer.Deserialize<PluginOptions>(JsonSerializer.Serialize(options, JsonOptions), JsonOptions);
     }
 
     public class PluginOptions : EditableOptionsBase
     {
         public override string EditorTitle => "Artwork Optimizer";
-
-        [DisplayName("Dry run")]
-        [Description("Only log what would be optimized and how much it would save. No files or database entries are changed.")]
-        public bool DryRun { get; set; } = true;
 
         [DisplayName("JPEG quality")]
         [Description("mozjpeg quality, 50-100. 85 is visually transparent for artwork.")]
@@ -75,6 +130,18 @@ namespace ArtworkOptimizer
         [DisplayName("Other images")]
         [Description("Any other image type, e.g. screenshots, box art, menus.")]
         public SizeLimit Other { get; set; } = new SizeLimit(3840, 2160);
+
+        // Dry run section. Display-only: refilled every time the page is shown and cleared before saving.
+
+        [DisplayName("Dry run")]
+        [Description("Previews what the Optimize artwork task would do with the settings on this page, unsaved changes included. Changes nothing; can take a while on large libraries.")]
+        public ButtonItem DryRunButton { get; set; }
+
+        [DisplayName("Result")]
+        public StatusItem DryRunStatus { get; set; }
+
+        [DisplayName("Largest savings")]
+        public GenericItemList DryRunResults { get; set; }
 
         /// <summary>Box an image of the given type and size must fit in. A side &lt;= 0 means no limit.</summary>
         public (int Width, int Height) MaxSize(ImageType type, int width, int height)
