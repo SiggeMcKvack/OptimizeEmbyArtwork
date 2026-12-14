@@ -16,13 +16,19 @@ namespace ArtworkOptimizer
     public class OptimizeArtworkTask : IScheduledTask
     {
         private readonly ILibraryManager _libraryManager;
+        private readonly ILibraryMonitor _libraryMonitor;
         private readonly IFfmpegManager _ffmpegManager;
         private readonly IApplicationPaths _paths;
         private readonly ILogger _logger;
 
-        public OptimizeArtworkTask(ILibraryManager libraryManager, IFfmpegManager ffmpegManager, IApplicationPaths paths, ILogManager logManager)
+        /// <summary>Saving state regularly means a crash doesn't make the next run re-encode already optimized JPEGs.</summary>
+        private const int SaveStateEvery = 25;
+
+        public OptimizeArtworkTask(ILibraryManager libraryManager, ILibraryMonitor libraryMonitor, IFfmpegManager ffmpegManager,
+            IApplicationPaths paths, ILogManager logManager)
         {
             _libraryManager = libraryManager;
+            _libraryMonitor = libraryMonitor;
             _ffmpegManager = ffmpegManager;
             _paths = paths;
             _logger = logManager.GetLogger("ArtworkOptimizer");
@@ -30,7 +36,7 @@ namespace ArtworkOptimizer
 
         public string Name => "Optimize artwork";
         public string Key => "ArtworkOptimizerOptimize";
-        public string Description => "Downloads remote artwork, downscales oversized images and recompresses them with mozjpeg/oxipng.";
+        public string Description => "Downscales oversized local artwork and recompresses it with mozjpeg/oxipng.";
         public string Category => "Library";
 
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
@@ -41,132 +47,196 @@ namespace ArtworkOptimizer
         public async Task Execute(CancellationToken cancellationToken, IProgress<double> progress)
         {
             var options = Plugin.Instance.Options;
-            bool dryRun = options.DryRun;
-            int quality = Math.Clamp(options.JpegQuality, 50, 100);
-            double minSavings = Math.Clamp(options.MinSavingsPercent, 0, 90) / 100.0;
+            var run = new Run
+            {
+                DryRun = options.DryRun,
+                Quality = Math.Clamp(options.JpegQuality, 50, 100),
+                MinSavings = Math.Clamp(options.MinSavingsPercent, 0, 90) / 100.0,
+            };
 
             string root = Path.Combine(_paths.CachePath, "artwork-optimizer");
-            var optimizer = new ImageOptimizer(_ffmpegManager.FfmpegConfiguration.EncoderPath, Path.Combine(root, "bin"), Path.Combine(root, "work"));
-            string statePath = Path.Combine(_paths.DataPath, "artwork-optimizer-processed.json");
-            var processed = LoadState(statePath);
+            run.Optimizer = await ImageOptimizer.CreateAsync(_ffmpegManager.FfmpegConfiguration.EncoderPath,
+                Path.Combine(root, "bin"), Path.Combine(root, "work"), cancellationToken);
+            run.StatePath = Path.Combine(_paths.DataPath, "artwork-optimizer-processed.json");
+            run.Processed = LoadState(run.StatePath);
 
-            var stats = new Stats();
             var ids = _libraryManager.GetItemIds(new InternalItemsQuery { IsVirtualItem = false });
-            _logger.Info("Starting{0} over {1} items", dryRun ? " DRY RUN" : "", ids.Length);
+            _logger.Info("Starting{0} over {1} items", run.DryRun ? " DRY RUN" : "", ids.Length);
 
             try
             {
                 for (int i = 0; i < ids.Length; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var item = _libraryManager.GetItemById(ids[i]);
-                    if (item != null)
+                    try
                     {
-                        await ProcessItemAsync(item, optimizer, processed, dryRun, quality, minSavings, stats, cancellationToken);
+                        var item = _libraryManager.GetItemById(ids[i]);
+                        if (item != null) await ProcessItemAsync(item, run, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        run.Failed++;
+                        _logger.ErrorException("Failed to process item {0}", ex, ids[i]);
                     }
                     progress.Report(100.0 * (i + 1) / ids.Length);
                 }
             }
             finally
             {
-                if (!dryRun) SaveState(statePath, processed);
-                _logger.Info("{0}: {1} images {2}, {3} below threshold, {4} skipped, {5} downloaded, {6} failed. {7:N1} MB -> {8:N1} MB.",
-                    dryRun ? "Dry run finished" : "Finished", stats.Optimized, dryRun ? "would be optimized" : "optimized",
-                    stats.BelowThreshold, stats.Skipped, stats.Downloaded, stats.Failed, stats.BytesBefore / 1048576.0, stats.BytesAfter / 1048576.0);
+                _logger.Info("{0}: {1} images {2} ({3:N1} MB -> {4:N1} MB), {5} below threshold, {6} already done, {7} skipped, {8} remote (not downloaded yet), {9} failed.",
+                    run.DryRun ? "Dry run finished" : "Finished", run.Optimized, run.DryRun ? "would be optimized" : "optimized",
+                    run.BytesBefore / 1048576.0, run.BytesAfter / 1048576.0, run.BelowThreshold, run.AlreadyDone, run.Skipped, run.Remote, run.Failed);
+                if (!run.DryRun) SaveState(run);
             }
         }
 
-        private async Task ProcessItemAsync(BaseItem item, ImageOptimizer optimizer, Dictionary<string, string> processed,
-            bool dryRun, int quality, double minSavings, Stats stats, CancellationToken ct)
+        private async Task ProcessItemAsync(BaseItem item, Run run, CancellationToken ct)
         {
             bool changed = false;
-            var images = item.ImageInfos;
-            var indexes = new Dictionary<MediaBrowser.Model.Entities.ImageType, int>();
-            for (int n = 0; n < images.Length; n++)
+            try
             {
-                var image = images[n];
-                indexes.TryGetValue(image.Type, out int index);
-                indexes[image.Type] = index + 1;
-
-                try
+                foreach (var image in item.ImageInfos)
                 {
-                    if (!image.IsLocalFile)
-                    {
-                        if (dryRun) { stats.Skipped++; continue; }
-                        // Optimizing needs the file on disk; Emby would download it on first view anyway.
-                        image = await _libraryManager.ConvertImageToLocal(item, image, index, ct);
-                        stats.Downloaded++;
-                        if (image == null || !image.IsLocalFile) { stats.Skipped++; continue; }
-                    }
-
-                    var file = new FileInfo(image.Path);
-                    if (!file.Exists) { stats.Skipped++; continue; }
-                    if (processed.TryGetValue(file.FullName, out var sig) && sig == Signature(file)) continue;
-
-                    var header = ImageHeader.Read(file.FullName);
-                    string temp = header.Kind == ImageKind.Unsupported ? null
-                        : await optimizer.OptimizeAsync(file.FullName, header, image.Type, quality, ct);
-                    if (temp == null) { stats.Skipped++; continue; }
-
                     try
                     {
-                        long before = file.Length, after = new FileInfo(temp).Length;
-                        if (after > before * (1 - minSavings))
-                        {
-                            stats.BelowThreshold++;
-                            if (!dryRun) processed[file.FullName] = Signature(file);
-                            continue;
-                        }
-
-                        var newHeader = ImageHeader.Read(temp);
-                        stats.Optimized++;
-                        stats.BytesBefore += before;
-                        stats.BytesAfter += after;
-                        _logger.Info("{0}{1} [{2}] {3}x{4} -> {5}x{6}, {7:N0} KB -> {8:N0} KB ({9:P0}): {10}",
-                            dryRun ? "Would optimize " : "Optimized ", item.Name, image.Type, header.Width, header.Height,
-                            newHeader.Width, newHeader.Height, before / 1024.0, after / 1024.0, 1 - (double)after / before, file.FullName);
-                        if (dryRun) continue;
-
-                        ReplaceFile(temp, file.FullName);
-                        file.Refresh();
-                        // New date and size change Emby's image cache tag so clients and the resize cache pick up the new file.
-                        image.DateModified = file.LastWriteTimeUtc;
-                        image.Width = newHeader.Width;
-                        image.Height = newHeader.Height;
-                        processed[file.FullName] = Signature(file);
-                        changed = true;
+                        changed |= await ProcessImageAsync(item, image, run, ct);
                     }
-                    finally
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
-                        ImageOptimizer.TryDelete(temp);
+                        throw;
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    stats.Failed++;
-                    _logger.ErrorException("Failed to optimize {0} image of {1}: {2}", ex, image.Type, item.Name, image.Path);
+                    catch (Exception ex)
+                    {
+                        run.Failed++;
+                        _logger.ErrorException("Failed to optimize {0} image of {1}: {2}", ex, image.Type, item.Name, image.Path);
+                    }
                 }
             }
-
-            if (changed) item.UpdateToRepository(ItemUpdateType.ImageUpdate);
+            finally
+            {
+                // Also on cancel/failure: a replaced file must never be left with stale DB info.
+                if (changed) SaveItem(item, run);
+            }
         }
 
-        /// <summary>Copies next to the target first so the final swap is an atomic rename on the same filesystem.</summary>
-        private static void ReplaceFile(string source, string target)
+        private void SaveItem(BaseItem item, Run run)
+        {
+            try
+            {
+                item.UpdateToRepository(ItemUpdateType.ImageUpdate);
+            }
+            catch (Exception ex)
+            {
+                run.Failed++;
+                _logger.ErrorException("Failed to save image info of {0}", ex, item.Name);
+            }
+        }
+
+        /// <summary>Optimizes one image. Returns true when the item's image info was modified and must be saved.</summary>
+        private async Task<bool> ProcessImageAsync(BaseItem item, ItemImageInfo image, Run run, CancellationToken ct)
+        {
+            if (!image.IsLocalFile) { run.Remote++; return false; }
+
+            var file = new FileInfo(image.Path);
+            // Replacing a symlink would turn it into a regular file and leave the shared target untouched.
+            if (!file.Exists || file.LinkTarget != null) { run.Skipped++; return false; }
+            string signature = Signature(file);
+
+            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature)
+            {
+                run.AlreadyDone++;
+                // Another item may share this file and still carry the pre-optimization date/size.
+                if (run.DryRun || image.DateModified.UtcDateTime == file.LastWriteTimeUtc) return false;
+                var current = ImageHeader.Read(file.FullName);
+                SetImageInfo(image, file, current);
+                return true;
+            }
+
+            var header = ImageHeader.Read(file.FullName);
+            string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, image.Type, run.Quality, ct);
+            if (temp == null) { run.Skipped++; return false; }
+
+            try
+            {
+                long before = file.Length, after = new FileInfo(temp).Length;
+                if (after > before * (1 - run.MinSavings))
+                {
+                    run.BelowThreshold++;
+                    run.Processed[file.FullName] = signature; // in a dry run this only dedupes shared files; it isn't saved
+                    return false;
+                }
+
+                var newHeader = ImageHeader.Read(temp);
+                string verb = run.DryRun ? "Would optimize" : "Optimized";
+                if (run.DryRun)
+                {
+                    run.Processed[file.FullName] = signature;
+                }
+                else
+                {
+                    file.Refresh();
+                    if (!file.Exists || Signature(file) != signature)
+                    {
+                        // Emby (or the user) replaced the image while we worked on it: keep theirs, retry next run.
+                        run.Skipped++;
+                        return false;
+                    }
+                    ReplaceFile(temp, file.FullName);
+                    file.Refresh();
+                    SetImageInfo(image, file, newHeader);
+                    run.Processed[file.FullName] = Signature(file);
+                    if (++run.ReplacedSinceSave >= SaveStateEvery) SaveState(run);
+                }
+
+                run.Optimized++;
+                run.BytesBefore += before;
+                run.BytesAfter += after;
+                _logger.Info("{0} {1} [{2}] {3}x{4} -> {5}x{6}, {7:N0} KB -> {8:N0} KB ({9:P0}): {10}",
+                    verb, item.Name, image.Type, header.Width, header.Height, newHeader.Width, newHeader.Height,
+                    before / 1024.0, after / 1024.0, 1 - (double)after / before, file.FullName);
+                return !run.DryRun;
+            }
+            finally
+            {
+                ImageOptimizer.TryDelete(temp);
+            }
+        }
+
+        /// <summary>A new DateModified changes Emby's image cache tag, so clients and the resize cache pick up the new file.</summary>
+        private static void SetImageInfo(ItemImageInfo image, FileInfo file, ImageHeader header)
+        {
+            image.DateModified = file.LastWriteTimeUtc;
+            if (header.Width > 0 && header.Height > 0)
+            {
+                image.Width = header.Width;
+                image.Height = header.Height;
+            }
+        }
+
+        /// <summary>
+        /// Copies next to the target first so the final swap is an atomic rename on the same filesystem. The library
+        /// monitor is told, so rewriting artwork inside media folders doesn't trigger a library refresh.
+        /// </summary>
+        private void ReplaceFile(string source, string target)
         {
             string staging = target + ".artwork-optimizer.tmp";
+            _libraryMonitor.ReportFileSystemChangeBeginning(target);
+            _libraryMonitor.ReportFileSystemChangeBeginning(staging);
             try
             {
                 File.Copy(source, staging, true);
+                File.SetUnixFileMode(staging, File.GetUnixFileMode(target));
                 File.Move(staging, target, true);
             }
             finally
             {
                 ImageOptimizer.TryDelete(staging);
+                _libraryMonitor.ReportFileSystemChangeComplete(staging, false);
+                _libraryMonitor.ReportFileSystemChangeComplete(target, false);
             }
         }
 
@@ -186,16 +256,32 @@ namespace ArtworkOptimizer
             return new Dictionary<string, string>();
         }
 
-        private static void SaveState(string path, Dictionary<string, string> state)
+        private void SaveState(Run run)
         {
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(state));
-            File.Move(tmp, path, true);
+            run.ReplacedSinceSave = 0;
+            string path = run.StatePath;
+            try
+            {
+                string tmp = path + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(run.Processed));
+                File.Move(tmp, path, true);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                _logger.ErrorException("Could not save {0}; optimized images will be re-checked next run", ex, path);
+            }
         }
 
-        private sealed class Stats
+        private sealed class Run
         {
-            public int Optimized, BelowThreshold, Skipped, Downloaded, Failed;
+            public bool DryRun;
+            public int Quality;
+            public double MinSavings;
+            public ImageOptimizer Optimizer;
+            public string StatePath;
+            public Dictionary<string, string> Processed;
+            public int ReplacedSinceSave;
+            public int Optimized, BelowThreshold, AlreadyDone, Skipped, Remote, Failed;
             public long BytesBefore, BytesAfter;
         }
     }

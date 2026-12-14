@@ -25,5 +25,6 @@ for name, ct, path in [("Movies", "movies", "/media/movies"), ("TV", "tvshows", 
         "ImageFetcherOrder": [f["Name"] for f in t["ImageFetchers"]],
         "ImageOptions": t.get("DefaultImageOptions", [])} for t in av["TypeOptions"]]
     o["PathInfos"] = [{"Path": path}]
+    o["DownloadImagesInAdvance"] = True  # store artwork locally at scan time
     req("POST", f"/Library/VirtualFolders?name={name}&collectionType={ct}&refreshLibrary=true", {"LibraryOptions": o}, tok)
 print(tok)

@@ -1,0 +1,6 @@
+**/bin
+**/obj
+**/native
+dist
+dev
+.git

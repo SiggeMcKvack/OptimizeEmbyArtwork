@@ -2,15 +2,19 @@
 
 Scheduled task (**Library → Optimize artwork**, daily 03:00) that shrinks artwork for all library items:
 
-1. Downloads remote images first. Emby otherwise keeps a remote URL until a client asks for the image.
-2. Downscales oversized images with Emby's bundled ffmpeg (Lanczos, never upscales).
-3. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (lossless).
-4. Replaces the file only when it shrinks by at least the minimum-savings threshold (default 5%). The swap is atomic.
-5. Updates the image's modified date and dimensions in Emby's DB so cache tags change.
+1. Downscales oversized images with Emby's bundled ffmpeg (Lanczos, never upscales).
+2. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (visually lossless; strips non-essential metadata).
+3. Replaces the file only when it shrinks by at least the minimum-savings threshold (default 5%). The swap is atomic and skipped if Emby changed the file meanwhile.
+4. Updates the image's modified date and dimensions in Emby's DB so cache tags change.
 
 Processed files are tracked in `<data>/artwork-optimizer-processed.json` (path → size + modified time), so later
-runs only touch new or changed images. SVG, WebP and GIF are skipped, and so are JPEGs with EXIF rotation.
-ICC profiles are kept.
+runs only touch new or changed images. SVG, WebP and GIF are skipped, and so are JPEGs that are rotated via EXIF,
+grayscale, CMYK, or carry a non-RGB ICC profile, and symlinked files. Replaced files keep their permission bits but
+become owned by Emby's user. RGB ICC profiles in JPEGs are kept.
+
+Only local files are optimized. By default Emby stores a remote URL and downloads an image the first time a client
+asks for it, so unseen images are picked up by a later run. To optimize everything up front, enable **Download images
+in advance** in each library's settings (Emby then downloads during library scans).
 
 ## Max sizes (4K)
 
@@ -33,7 +37,8 @@ Plugins → Artwork Optimizer: **Dry run** (on by default; only logs what it wou
 
 ## Build
 
-Requires Docker only. This builds static mozjpeg for linux x64 and arm64, fetches oxipng (sha256-pinned) and compiles
+Requires Docker with multi-arch emulation (built into Docker Desktop/OrbStack; on plain Linux run
+`docker run --privileged --rm tonistiigi/binfmt --install all` once). This builds static mozjpeg for linux x64 and arm64, fetches oxipng (sha256-pinned) and compiles
 the plugin with all four binaries embedded:
 
 ```sh

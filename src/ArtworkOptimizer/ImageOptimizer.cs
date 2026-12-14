@@ -12,17 +12,30 @@ namespace ArtworkOptimizer
     /// <summary>Produces a downscaled, recompressed copy of a JPEG/PNG using ffmpeg, mozjpeg and oxipng.</summary>
     public sealed class ImageOptimizer
     {
+        private static readonly TimeSpan ProcessTimeout = TimeSpan.FromMinutes(5);
+
         private readonly string _ffmpeg;
         private readonly string _cjpeg;
         private readonly string _oxipng;
         private readonly string _workDir;
 
-        public ImageOptimizer(string ffmpegPath, string toolsDir, string workDir)
+        private ImageOptimizer(string ffmpeg, string cjpeg, string oxipng, string workDir)
         {
-            _ffmpeg = ffmpegPath;
+            _ffmpeg = ffmpeg;
+            _cjpeg = cjpeg;
+            _oxipng = oxipng;
             _workDir = workDir;
+        }
+
+        /// <summary>Extracts the bundled tools and checks that all three can run, so a broken setup fails once, not per image.</summary>
+        public static async Task<ImageOptimizer> CreateAsync(string ffmpegPath, string toolsDir, string workDir, CancellationToken ct)
+        {
             Directory.CreateDirectory(workDir);
-            (_cjpeg, _oxipng) = ExtractTools(toolsDir);
+            var (cjpeg, oxipng) = ExtractTools(toolsDir);
+            await RunAsync(cjpeg, new[] { "-version" }, ct);
+            await RunAsync(oxipng, new[] { "-V" }, ct);
+            await RunAsync(ffmpegPath, new[] { "-version" }, ct);
+            return new ImageOptimizer(ffmpegPath, cjpeg, oxipng, workDir);
         }
 
         /// <summary>Largest size kept for an image, sized for 4K displays. Images are never upscaled.</summary>
@@ -45,29 +58,36 @@ namespace ArtworkOptimizer
 
         /// <summary>
         /// Writes an optimized copy of <paramref name="source"/> to a temp file and returns its path, or null when the
-        /// image is not a type this plugin handles. The caller owns (and deletes) the returned file.
+        /// image is not one this plugin handles. The caller owns (and deletes) the returned file.
         /// </summary>
         public async Task<string> OptimizeAsync(string source, ImageHeader header, ImageType type, int quality, CancellationToken ct)
         {
-            if (header.Width <= 0 || header.Height <= 0) return null;
-            if (header.Kind == ImageKind.Jpeg && header.Orientation != 1) return null; // re-encoding would drop EXIF rotation
+            if (header.Kind == ImageKind.Unsupported || header.Width <= 0 || header.Height <= 0) return null;
+            if (header.Kind == ImageKind.Jpeg)
+            {
+                // Output is always RGB without EXIF: skip rotated, grayscale and CMYK images, and non-RGB colour profiles.
+                if (header.Orientation != 1 || header.Components != 3) return null;
+                if (header.IccProfile != null && (header.IccProfile.Length < 20
+                    || System.Text.Encoding.ASCII.GetString(header.IccProfile, 16, 4) != "RGB ")) return null;
+            }
 
             var (maxW, maxH) = MaxSize(type, header.Width, header.Height);
             double scale = Math.Min(1.0, Math.Min((double)maxW / header.Width, (double)maxH / header.Height));
-            string scaleFilter = scale < 1.0
-                ? $"scale={Math.Max(1, (int)Math.Round(header.Width * scale))}:{Math.Max(1, (int)Math.Round(header.Height * scale))}:flags=lanczos+accurate_rnd+full_chroma_int"
+            string size = scale < 1.0
+                ? $"{Math.Max(1, (int)Math.Round(header.Width * scale))}:{Math.Max(1, (int)Math.Round(header.Height * scale))}"
                 : null;
 
             string id = Guid.NewGuid().ToString("N");
             var temps = new List<string>();
             string Temp(string ext) { var p = Path.Combine(_workDir, id + ext); temps.Add(p); return p; }
-            string output = null;
+            string output;
             try
             {
                 if (header.Kind == ImageKind.Jpeg)
                 {
                     string ppm = Temp(".ppm");
-                    await RunAsync(_ffmpeg, FfmpegArgs(source, scaleFilter, "-pix_fmt", "rgb24", "-c:v", "ppm", ppm), ct);
+                    string filter = size == null ? null : $"scale={size}:flags=lanczos+accurate_rnd+full_chroma_int";
+                    await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-pix_fmt", "rgb24", "-c:v", "ppm", ppm), ct);
                     output = Temp(".jpg");
                     var args = new List<string> { "-quality", quality.ToString(), "-outfile", output };
                     if (header.IccProfile != null)
@@ -79,20 +99,19 @@ namespace ArtworkOptimizer
                     args.Add(ppm);
                     await RunAsync(_cjpeg, args, ct);
                 }
-                else if (header.Kind == ImageKind.Png)
+                else
                 {
                     string input = source;
-                    if (scaleFilter != null)
+                    if (size != null)
                     {
+                        // Scale with premultiplied alpha so transparent pixels don't bleed dark fringes into edges.
+                        // oxipng drops the alpha channel again if the image turns out fully opaque.
                         input = Temp(".scaled.png");
-                        await RunAsync(_ffmpeg, FfmpegArgs(source, scaleFilter, "-c:v", "png", input), ct);
+                        string filter = $"format=rgba,premultiply=inplace=1,scale={size}:flags=lanczos+accurate_rnd+full_chroma_int,unpremultiply=inplace=1";
+                        await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-c:v", "png", input), ct);
                     }
                     output = Temp(".png");
                     await RunAsync(_oxipng, new[] { "-q", "-o", "3", "--strip", "safe", "--alpha", "--out", output, input }, ct);
-                }
-                else
-                {
-                    return null;
                 }
                 temps.Remove(output);
                 return output;
@@ -103,10 +122,10 @@ namespace ArtworkOptimizer
             }
         }
 
-        private static List<string> FfmpegArgs(string input, string scaleFilter, params string[] outputArgs)
+        private static List<string> FfmpegArgs(string input, string filter, params string[] outputArgs)
         {
             var args = new List<string> { "-v", "error", "-nostdin", "-y", "-i", input, "-frames:v", "1" };
-            if (scaleFilter != null) { args.Add("-vf"); args.Add(scaleFilter); }
+            if (filter != null) { args.Add("-vf"); args.Add(filter); }
             args.AddRange(outputArgs);
             return args;
         }
@@ -123,14 +142,17 @@ namespace ArtworkOptimizer
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start " + exe);
             var stderr = p.StandardError.ReadToEndAsync();
             var stdout = p.StandardOutput.ReadToEndAsync();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(ProcessTimeout);
             try
             {
-                await p.WaitForExitAsync(ct);
+                await p.WaitForExitAsync(timeout.Token);
             }
             catch (OperationCanceledException)
             {
                 try { p.Kill(true); } catch (InvalidOperationException) { }
-                throw;
+                ct.ThrowIfCancellationRequested();
+                throw new TimeoutException($"{Path.GetFileName(exe)} did not finish within {ProcessTimeout.TotalMinutes} minutes");
             }
             await stdout;
             if (p.ExitCode != 0)
@@ -139,7 +161,10 @@ namespace ArtworkOptimizer
             }
         }
 
-        /// <summary>Extracts the embedded static cjpeg and oxipng binaries for this CPU into <paramref name="dir"/>.</summary>
+        /// <summary>
+        /// Extracts the embedded static cjpeg and oxipng for this CPU into <paramref name="dir"/>, replacing them when the
+        /// plugin's copy differs, so a plugin update always brings its own binaries.
+        /// </summary>
         private static (string Cjpeg, string Oxipng) ExtractTools(string dir)
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
@@ -152,21 +177,25 @@ namespace ArtworkOptimizer
             };
 
             var asm = typeof(ImageOptimizer).Assembly;
-            string versioned = Path.Combine(dir, asm.GetName().Version.ToString(), rid);
-            Directory.CreateDirectory(versioned);
+            Directory.CreateDirectory(dir);
             string Extract(string name)
             {
-                string target = Path.Combine(versioned, name);
-                if (File.Exists(target)) return target;
+                string target = Path.Combine(dir, name);
+                byte[] bytes;
                 using (var res = asm.GetManifestResourceStream($"native/{rid}/{name}")
                     ?? throw new FileNotFoundException("Embedded binary missing: " + name))
+                using (var ms = new MemoryStream())
                 {
-                    string tmp = target + ".tmp";
-                    using (var f = File.Create(tmp)) res.CopyTo(f);
-                    File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-                        | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                    File.Move(tmp, target, true);
+                    res.CopyTo(ms);
+                    bytes = ms.ToArray();
                 }
+                // Rewriting an unchanged binary would briefly hold it open for writing, which can make exec fail (ETXTBSY).
+                if (File.Exists(target) && File.ReadAllBytes(target).AsSpan().SequenceEqual(bytes)) return target;
+                string tmp = target + ".tmp";
+                File.WriteAllBytes(tmp, bytes);
+                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                File.Move(tmp, target, true);
                 return target;
             }
             return (Extract("cjpeg"), Extract("oxipng"));

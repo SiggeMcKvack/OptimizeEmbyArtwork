@@ -2,18 +2,21 @@
 # Usage: docker build --output dist .
 
 ARG MOZJPEG_VERSION=v4.1.5
+ARG MOZJPEG_COMMIT=6c9f0897afa1c2738d7222a0a9ab49e8b536a267
 ARG OXIPNG_VERSION=10.2.1
 
-# Static cjpeg, built natively per architecture (amd64 runs emulated on Apple Silicon and vice versa).
+# Static cjpeg, compiled separately for each architecture (no cross-compiling; the foreign one runs emulated).
 FROM --platform=linux/amd64 alpine:3.22 AS mozjpeg-x64
 ARG MOZJPEG_VERSION
+ARG MOZJPEG_COMMIT
 COPY build/mozjpeg.sh /
-RUN sh /mozjpeg.sh ${MOZJPEG_VERSION}
+RUN sh /mozjpeg.sh ${MOZJPEG_VERSION} ${MOZJPEG_COMMIT}
 
 FROM --platform=linux/arm64 alpine:3.22 AS mozjpeg-arm64
 ARG MOZJPEG_VERSION
+ARG MOZJPEG_COMMIT
 COPY build/mozjpeg.sh /
-RUN sh /mozjpeg.sh ${MOZJPEG_VERSION}
+RUN sh /mozjpeg.sh ${MOZJPEG_VERSION} ${MOZJPEG_COMMIT}
 
 FROM alpine:3.22 AS oxipng
 ARG OXIPNG_VERSION

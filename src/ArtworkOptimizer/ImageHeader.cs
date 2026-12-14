@@ -14,6 +14,8 @@ namespace ArtworkOptimizer
         public int Height { get; private set; }
         /// <summary>EXIF orientation (1 = normal). Only read for JPEG.</summary>
         public int Orientation { get; private set; } = 1;
+        /// <summary>Number of colour components of a JPEG (1 = gray, 3 = YCbCr/RGB, 4 = CMYK).</summary>
+        public int Components { get; private set; }
         /// <summary>Embedded ICC profile of a JPEG, or null.</summary>
         public byte[] IccProfile { get; private set; }
 
@@ -61,11 +63,12 @@ namespace ArtworkOptimizer
                 if (s.Read(seg, 0, seg.Length) != seg.Length) return;
 
                 bool isSof = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
-                if (isSof && seg.Length >= 5)
+                if (isSof && seg.Length >= 6)
                 {
                     Kind = ImageKind.Jpeg;
                     Height = (seg[1] << 8) | seg[2];
                     Width = (seg[3] << 8) | seg[4];
+                    Components = seg[5];
                     if (iccChunks.Count > 0)
                     {
                         var ms = new MemoryStream();
