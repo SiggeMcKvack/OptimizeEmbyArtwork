@@ -16,24 +16,25 @@ Only local files are optimized. By default Emby stores a remote URL and download
 asks for it, so unseen images are picked up by a later run. To optimize everything up front, enable **Download images
 in advance** in each library's settings (Emby then downloads during library scans).
 
-## Max sizes (4K)
+## Settings
 
-| Image type | Max |
+Plugins → Artwork Optimizer:
+
+- **Dry run** (on by default): only logs what it would do.
+- **JPEG quality** (85) and **minimum savings %** (5).
+- **Max width/height per image type.** Images are scaled down to fit inside the box, never up. 0 means no limit for
+  that side. Lowering a limit re-processes only the images that exceed it. Defaults, sized for 4K:
+
+| Image type | Default max |
 |---|---|
-| Primary, portrait or square (posters, people, albums) | 1200×1800 |
-| Primary, landscape (episode stills) | 1920×1080 |
+| Poster: portrait or square primary (posters, people, albums) | 1200×1800 |
+| Episode still: landscape primary | 1920×1080 |
 | Backdrop | 3840×2160 |
 | Thumb, Art | 1920×1080 |
 | Logo | 1600×800 |
 | Banner | 2000×370 |
 | Disc | 1000×1000 |
 | Other | 3840×2160 |
-
-Change them in `ImageOptimizer.MaxSize`.
-
-## Settings
-
-Plugins → Artwork Optimizer: **Dry run** (on by default; only logs what it would do), JPEG quality, minimum savings %.
 
 ## Build
 

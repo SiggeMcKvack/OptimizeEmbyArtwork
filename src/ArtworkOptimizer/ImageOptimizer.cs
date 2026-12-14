@@ -5,7 +5,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using MediaBrowser.Model.Entities;
 
 namespace ArtworkOptimizer
 {
@@ -38,29 +37,20 @@ namespace ArtworkOptimizer
             return new ImageOptimizer(ffmpegPath, cjpeg, oxipng, workDir);
         }
 
-        /// <summary>Largest size kept for an image, sized for 4K displays. Images are never upscaled.</summary>
-        public static (int Width, int Height) MaxSize(ImageType type, int width, int height)
+        /// <summary>Downscale factor (at most 1) to fit inside the box; a 0 side means no limit. Never upscales.</summary>
+        public static double Scale(int width, int height, int maxWidth, int maxHeight)
         {
-            switch (type)
-            {
-                case ImageType.Primary:
-                    // Posters, people and albums are portrait or square; episode stills are landscape.
-                    return width > height ? (1920, 1080) : (1200, 1800);
-                case ImageType.Backdrop: return (3840, 2160);
-                case ImageType.Thumb: return (1920, 1080);
-                case ImageType.Logo: return (1600, 800);
-                case ImageType.Art: return (1920, 1080);
-                case ImageType.Banner: return (2000, 370);
-                case ImageType.Disc: return (1000, 1000);
-                default: return (3840, 2160);
-            }
+            double scale = 1.0;
+            if (maxWidth > 0) scale = Math.Min(scale, (double)maxWidth / width);
+            if (maxHeight > 0) scale = Math.Min(scale, (double)maxHeight / height);
+            return scale;
         }
 
         /// <summary>
         /// Writes an optimized copy of <paramref name="source"/> to a temp file and returns its path, or null when the
         /// image is not one this plugin handles. The caller owns (and deletes) the returned file.
         /// </summary>
-        public async Task<string> OptimizeAsync(string source, ImageHeader header, ImageType type, int quality, CancellationToken ct)
+        public async Task<string> OptimizeAsync(string source, ImageHeader header, int maxWidth, int maxHeight, int quality, CancellationToken ct)
         {
             if (header.Kind == ImageKind.Unsupported || header.Width <= 0 || header.Height <= 0) return null;
             if (header.Kind == ImageKind.Jpeg)
@@ -71,8 +61,7 @@ namespace ArtworkOptimizer
                     || System.Text.Encoding.ASCII.GetString(header.IccProfile, 16, 4) != "RGB ")) return null;
             }
 
-            var (maxW, maxH) = MaxSize(type, header.Width, header.Height);
-            double scale = Math.Min(1.0, Math.Min((double)maxW / header.Width, (double)maxH / header.Height));
+            double scale = Scale(header.Width, header.Height, maxWidth, maxHeight);
             string size = scale < 1.0
                 ? $"{Math.Max(1, (int)Math.Round(header.Width * scale))}:{Math.Max(1, (int)Math.Round(header.Height * scale))}"
                 : null;

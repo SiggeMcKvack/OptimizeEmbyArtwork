@@ -52,6 +52,7 @@ namespace ArtworkOptimizer
                 DryRun = options.DryRun,
                 Quality = Math.Clamp(options.JpegQuality, 50, 100),
                 MinSavings = Math.Clamp(options.MinSavingsPercent, 0, 90) / 100.0,
+                Options = options,
             };
 
             string root = Path.Combine(_paths.CachePath, "artwork-optimizer");
@@ -146,18 +147,22 @@ namespace ArtworkOptimizer
             if (!file.Exists || file.LinkTarget != null) { run.Skipped++; return false; }
             string signature = Signature(file);
 
-            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature)
+            var header = ImageHeader.Read(file.FullName);
+            var (maxWidth, maxHeight) = run.Options.MaxSize(image.Type, header.Width, header.Height);
+
+            // Done files are only re-processed when they exceed the current (possibly lowered) size limits,
+            // so already optimized JPEGs aren't re-encoded again.
+            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature
+                && ImageOptimizer.Scale(header.Width, header.Height, maxWidth, maxHeight) >= 1.0)
             {
                 run.AlreadyDone++;
                 // Another item may share this file and still carry the pre-optimization date/size.
                 if (run.DryRun || image.DateModified.UtcDateTime == file.LastWriteTimeUtc) return false;
-                var current = ImageHeader.Read(file.FullName);
-                SetImageInfo(image, file, current);
+                SetImageInfo(image, file, header);
                 return true;
             }
 
-            var header = ImageHeader.Read(file.FullName);
-            string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, image.Type, run.Quality, ct);
+            string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, maxWidth, maxHeight, run.Quality, ct);
             if (temp == null) { run.Skipped++; return false; }
 
             try
@@ -277,6 +282,7 @@ namespace ArtworkOptimizer
             public bool DryRun;
             public int Quality;
             public double MinSavings;
+            public PluginOptions Options;
             public ImageOptimizer Optimizer;
             public string StatePath;
             public Dictionary<string, string> Processed;
