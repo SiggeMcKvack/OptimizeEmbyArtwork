@@ -1,0 +1,13 @@
+services:
+  emby:
+    image: emby/embyserver:latest
+    container_name: emby-dev
+    environment:
+      - UID=1000
+      - GID=1000
+    volumes:
+      - ./config:/config
+      - ./media:/media
+    ports:
+      - "8096:8096"
+    restart: unless-stopped

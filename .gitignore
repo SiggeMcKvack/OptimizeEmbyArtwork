@@ -1,0 +1,6 @@
+dev/config/
+dev/media/
+bin/
+obj/
+dist/
+src/ArtworkOptimizer/native/
