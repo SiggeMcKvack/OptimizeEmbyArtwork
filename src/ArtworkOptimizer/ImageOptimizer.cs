@@ -45,7 +45,7 @@ namespace ArtworkOptimizer
         /// image is not one this plugin handles or there is nothing to do (no downscale needed and compression of its
         /// format is turned off). The caller owns (and deletes) the returned file.
         /// </summary>
-        public async Task<string> OptimizeAsync(string source, ImageHeader header, int maxWidth, PluginOptions options, CancellationToken ct)
+        public async Task<string> OptimizeAsync(string source, ImageHeader header, int maxWidth, PluginConfiguration options, CancellationToken ct)
         {
             if (header.Kind == ImageKind.Unsupported || header.Width <= 0 || header.Height <= 0) return null;
             if (header.Kind == ImageKind.Jpeg)

@@ -42,8 +42,9 @@ namespace ArtworkOptimizer
         /// Optimizes all local artwork with <paramref name="options"/>. A dry run only re-encodes to temp files and
         /// reports; it changes no files, database entries or state.
         /// </summary>
-        public async Task<RunResult> RunAsync(PluginOptions options, bool dryRun, IProgress<double> progress, CancellationToken cancellationToken)
+        public async Task<RunResult> RunAsync(PluginConfiguration options, bool dryRun, IProgress<double> progress, CancellationToken cancellationToken)
         {
+            options.MaxWidth ??= new MaxWidths(); // e.g. a posted or hand-edited config without it
             var run = new Run
             {
                 DryRun = dryRun,
@@ -283,16 +284,23 @@ namespace ArtworkOptimizer
 
     public sealed class CategoryTotals
     {
-        public int Images;
-        public long BytesBefore, BytesAfter;
+        public int Images { get; set; }
+        public long BytesBefore { get; set; }
+        public long BytesAfter { get; set; }
     }
 
-    /// <summary>Counters of one run, plus totals per image category (as named on the settings page).</summary>
+    /// <summary>Counters of one run, plus totals per image category (as named on the settings page). Sent as-is to the page.</summary>
     public class RunResult
     {
-        public bool DryRun;
-        public int Optimized, BelowThreshold, AlreadyDone, Skipped, Remote, Failed;
-        public long BytesBefore, BytesAfter;
+        public bool DryRun { get; set; }
+        public int Optimized { get; set; }
+        public int BelowThreshold { get; set; }
+        public int AlreadyDone { get; set; }
+        public int Skipped { get; set; }
+        public int Remote { get; set; }
+        public int Failed { get; set; }
+        public long BytesBefore { get; set; }
+        public long BytesAfter { get; set; }
         public Dictionary<string, CategoryTotals> Categories { get; } = new Dictionary<string, CategoryTotals>();
 
         internal void AddToCategory(string category, long before, long after)
@@ -311,7 +319,7 @@ namespace ArtworkOptimizer
     internal sealed class Run : RunResult
     {
         public double MinSavings;
-        public PluginOptions Options;
+        public PluginConfiguration Options;
         public ImageOptimizer Optimizer;
         public string StatePath;
         public Dictionary<string, string> Processed;

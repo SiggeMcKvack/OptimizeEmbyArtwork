@@ -28,6 +28,6 @@ namespace ArtworkOptimizer
         public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Array.Empty<TaskTriggerInfo>();
 
         public Task Execute(CancellationToken cancellationToken, IProgress<double> progress) =>
-            _optimizer.RunAsync(Plugin.Instance.Options, false, progress, cancellationToken);
+            _optimizer.RunAsync(Plugin.Instance.Configuration, false, progress, cancellationToken);
     }
 }

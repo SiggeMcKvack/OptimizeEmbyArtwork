@@ -1,0 +1,95 @@
+<div is="emby-scroller" class="view flex flex-direction-column scrollFrameY flex-grow" data-horizontal="false" data-forcescrollbar="true" data-centerfocus="true" data-bindheader="true" data-controller="__plugin/artworkoptimizerjs" data-title="Artwork Optimizer">
+    <div class="scrollSlider flex-grow flex-direction-column padded-left padded-left-page padded-right padded-top-page padded-bottom-page">
+
+        <form class="auto-center">
+            <p class="secondaryText">The <b>Optimize artwork</b> scheduled task does the work; it has no schedule until you add one under Scheduled Tasks.</p>
+
+            <div class="verticalSection">
+                <h2>Dry run</h2>
+                <div class="fieldDescription">Previews what the task would do with the settings below, unsaved changes included. Changes nothing.</div>
+                <div style="margin:1em 0;">
+                    <button is="emby-button" type="button" class="raised btnRunDryRun"><span>Run dry run</span></button>
+                    <button is="emby-button" type="button" class="raised btnCancelDryRun hide"><span>Cancel dry run</span></button>
+                </div>
+                <div class="dryRunStatus"></div>
+                <progress class="dryRunProgress hide" max="100" value="0" style="width:100%;"></progress>
+                <div class="dryRunResult" style="margin-top:1em;"></div>
+            </div>
+
+            <div class="verticalSection">
+                <h2>Compression</h2>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkCompressJpeg" />
+                        <span>Compress JPEG</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Recompress JPEGs with mozjpeg. When off, JPEGs are only re-encoded when they are downscaled.</div>
+                </div>
+
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="50" max="100" step="1" required class="txtJpegQuality" label="JPEG quality" />
+                    <div class="fieldDescription">mozjpeg quality, 50-100. 85 is visually transparent for artwork. Also used for downscaled JPEGs.</div>
+                </div>
+
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label>
+                        <input type="checkbox" is="emby-checkbox" class="chkCompressPng" />
+                        <span>Compress PNG</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription">Recompress PNGs losslessly with oxipng. When off, PNGs are only touched when they are downscaled.</div>
+                </div>
+
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="6" step="1" required class="txtPngLevel" label="PNG compression level" />
+                    <div class="fieldDescription">oxipng level, 0-6. Higher is smaller but much slower; 3 is a good balance.</div>
+                </div>
+
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="90" step="1" required class="txtMinSavings" label="Minimum savings (%)" />
+                    <div class="fieldDescription">Only replace a file when the optimized version is at least this much smaller. Downscaled images are always replaced.</div>
+                </div>
+            </div>
+
+            <div class="verticalSection">
+                <h2>Maximum width (px)</h2>
+                <div class="fieldDescription" style="margin-bottom:1.5em;">Wider images are scaled down; the height follows the aspect ratio. Never upscales. 0 = no limit. Downscaling replaces the file: raising a limit later doesn't bring the resolution back.</div>
+
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Poster" label="Posters" />
+                    <div class="fieldDescription">Portrait or square primary images: movie, series and season posters, people, albums.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="EpisodeStill" label="Episode stills" />
+                    <div class="fieldDescription">Landscape primary images, such as episode stills.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Backdrop" label="Backdrops" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Thumb" label="Thumbs" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Logo" label="Logos" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Art" label="Art" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Banner" label="Banners" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Disc" label="Discs" />
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="0" max="20000" step="1" required data-width="Other" label="Other images" />
+                    <div class="fieldDescription">Any other image type, e.g. screenshots, box art, menus.</div>
+                </div>
+            </div>
+
+            <div>
+                <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+            </div>
+        </form>
+    </div>
+</div>

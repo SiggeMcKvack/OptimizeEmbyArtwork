@@ -23,12 +23,13 @@ in advance** in each library's settings (Emby then downloads during library scan
 
 ## Settings
 
-Dashboard sidebar → Advanced → **Artwork Optimizer** (also under Plugins):
+Dashboard sidebar → Advanced → **Artwork Optimizer** (also under Plugins). Settings are stored in Emby's
+`plugins/configurations/ArtworkOptimizer.xml`.
 
 - **Run dry run** (top of the page): previews what the task would do with the settings on the page, unsaved changes
-  included. Runs in the background, changes nothing and can be cancelled. Reopen the page to see progress; when done
-  it shows the total, one row per image type and what wasn't changed. Each image that would change is in the server
-  log. The last result is kept until Emby restarts.
+  included. Runs in the background, changes nothing and can be cancelled. The page shows live progress; when done it
+  shows the total, one row per image type and what wasn't changed. Each image that would change is in the server log.
+  The last result is kept until Emby restarts.
 - **Compression:** Compress JPEG (on), JPEG quality (85; also used for downscaled JPEGs), Compress PNG (on), PNG
   compression level (oxipng 0-6, default 3), minimum savings % (5).
 - **Maximum width per image type.** Wider images are scaled down; the height follows the aspect ratio, never upscales.

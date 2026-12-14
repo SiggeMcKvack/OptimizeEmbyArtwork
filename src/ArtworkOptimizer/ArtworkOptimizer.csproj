@@ -10,5 +10,7 @@
     <EmbeddedResource Include="native/**/*" LogicalName="native/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Plugins page thumbnail; rendered from thumb.svg (see the comment in it). -->
     <EmbeddedResource Include="thumb.png" LogicalName="thumb.png" />
+    <!-- Settings page (HTML + controller), served by Emby via Plugin.GetPages. -->
+    <EmbeddedResource Include="web/*" LogicalName="web/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
