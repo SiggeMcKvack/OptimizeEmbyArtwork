@@ -4,7 +4,8 @@ Scheduled task (**Library → Optimize artwork**, daily 03:00) that shrinks artw
 
 1. Downscales oversized images with Emby's bundled ffmpeg (Lanczos, never upscales).
 2. Recompresses JPEG with mozjpeg `cjpeg` (default quality 85) and PNG with `oxipng` (visually lossless; strips non-essential metadata).
-3. Replaces the file only when it shrinks by at least the minimum-savings threshold (default 5%). The swap is atomic and skipped if Emby changed the file meanwhile.
+3. Replaces the file when it shrinks by at least the minimum-savings threshold (default 5%), or always when it was
+   downscaled. The swap is atomic and skipped if Emby changed the file meanwhile.
 4. Updates the image's modified date and dimensions in Emby's DB so cache tags change.
 
 Processed files are tracked in `<data>/artwork-optimizer-processed.json` (path → size + modified time), so later
@@ -23,7 +24,9 @@ Plugins → Artwork Optimizer:
 - **Dry run** (on by default): only logs what it would do.
 - **JPEG quality** (85) and **minimum savings %** (5).
 - **Max width/height per image type.** Images are scaled down to fit inside the box, never up. 0 means no limit for
-  that side. Lowering a limit re-processes only the images that exceed it. Defaults, sized for 4K:
+  that side. Lowering a limit re-processes only the images that exceed it. A downscale is always applied, even below
+  the minimum savings. Downscaling is permanent: raising a limit later does not restore replaced files.
+  Defaults, sized for 4K:
 
 | Image type | Default max |
 |---|---|

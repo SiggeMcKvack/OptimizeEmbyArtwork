@@ -146,14 +146,18 @@ namespace ArtworkOptimizer
             // Replacing a symlink would turn it into a regular file and leave the shared target untouched.
             if (!file.Exists || file.LinkTarget != null) { run.Skipped++; return false; }
             string signature = Signature(file);
+            // A dry run changes nothing, so a file shared by several items would be evaluated (and counted) repeatedly.
+            if (run.DryRun && !run.DryRunSeen.Add(file.FullName)) { run.AlreadyDone++; return false; }
 
+            // Reading the header of every file (also done ones) costs a small read per image and run; it's what lets
+            // a lowered size limit reach files that were optimized before.
             var header = ImageHeader.Read(file.FullName);
             var (maxWidth, maxHeight) = run.Options.MaxSize(image.Type, header.Width, header.Height);
+            bool oversized = ImageOptimizer.Scale(header.Width, header.Height, maxWidth, maxHeight) < 1.0;
 
             // Done files are only re-processed when they exceed the current (possibly lowered) size limits,
             // so already optimized JPEGs aren't re-encoded again.
-            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature
-                && ImageOptimizer.Scale(header.Width, header.Height, maxWidth, maxHeight) >= 1.0)
+            if (run.Processed.TryGetValue(file.FullName, out var done) && done == signature && !oversized)
             {
                 run.AlreadyDone++;
                 // Another item may share this file and still carry the pre-optimization date/size.
@@ -168,20 +172,19 @@ namespace ArtworkOptimizer
             try
             {
                 long before = file.Length, after = new FileInfo(temp).Length;
-                if (after > before * (1 - run.MinSavings))
+                // A downscale is always applied: the size limit is the user's choice, and skipping it would make
+                // the still-oversized file be re-encoded on every run.
+                if (!oversized && after > before * (1 - run.MinSavings))
                 {
                     run.BelowThreshold++;
-                    run.Processed[file.FullName] = signature; // in a dry run this only dedupes shared files; it isn't saved
+                    run.Processed[file.FullName] = signature; // not saved in a dry run
                     return false;
                 }
 
                 var newHeader = ImageHeader.Read(temp);
-                string verb = run.DryRun ? "Would optimize" : "Optimized";
-                if (run.DryRun)
-                {
-                    run.Processed[file.FullName] = signature;
-                }
-                else
+                // "Downscaled" also explains a negative saving: a forced downscale can grow an already compressed file.
+                string verb = oversized ? (run.DryRun ? "Would downscale" : "Downscaled") : (run.DryRun ? "Would optimize" : "Optimized");
+                if (!run.DryRun)
                 {
                     file.Refresh();
                     if (!file.Exists || Signature(file) != signature)
@@ -286,6 +289,7 @@ namespace ArtworkOptimizer
             public ImageOptimizer Optimizer;
             public string StatePath;
             public Dictionary<string, string> Processed;
+            public HashSet<string> DryRunSeen = new HashSet<string>();
             public int ReplacedSinceSave;
             public int Optimized, BelowThreshold, AlreadyDone, Skipped, Remote, Failed;
             public long BytesBefore, BytesAfter;

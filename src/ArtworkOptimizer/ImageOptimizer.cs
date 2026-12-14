@@ -37,7 +37,7 @@ namespace ArtworkOptimizer
             return new ImageOptimizer(ffmpegPath, cjpeg, oxipng, workDir);
         }
 
-        /// <summary>Downscale factor (at most 1) to fit inside the box; a 0 side means no limit. Never upscales.</summary>
+        /// <summary>Downscale factor (at most 1) to fit inside the box; a side &lt;= 0 means no limit. Never upscales.</summary>
         public static double Scale(int width, int height, int maxWidth, int maxHeight)
         {
             double scale = 1.0;

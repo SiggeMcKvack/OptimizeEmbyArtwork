@@ -40,7 +40,7 @@ namespace ArtworkOptimizer
         public int JpegQuality { get; set; } = 85;
 
         [DisplayName("Minimum savings (%)")]
-        [Description("Only replace a file when the optimized version is at least this much smaller.")]
+        [Description("Only replace a file when the optimized version is at least this much smaller. Downscaled images are always replaced.")]
         [MinValue(0), MaxValue(90)]
         public int MinSavingsPercent { get; set; } = 5;
 
@@ -76,7 +76,7 @@ namespace ArtworkOptimizer
         [Description("Any other image type, e.g. screenshots, box art, menus.")]
         public SizeLimit Other { get; set; } = new SizeLimit(3840, 2160);
 
-        /// <summary>Box an image of the given type and size must fit in. 0 = no limit for that side.</summary>
+        /// <summary>Box an image of the given type and size must fit in. A side &lt;= 0 means no limit.</summary>
         public (int Width, int Height) MaxSize(ImageType type, int width, int height)
         {
             var limit = type switch
@@ -91,7 +91,7 @@ namespace ArtworkOptimizer
                 ImageType.Disc => Disc,
                 _ => Other,
             };
-            return limit == null ? (0, 0) : (Math.Max(0, limit.Width), Math.Max(0, limit.Height));
+            return (limit?.Width ?? 0, limit?.Height ?? 0);
         }
     }
 
@@ -111,7 +111,7 @@ namespace ArtworkOptimizer
         public override string EditorTitle => "Max size";
 
         [DisplayName("Max width (px)")]
-        [Description("Images are scaled down to fit, never up. 0 = no limit.")]
+        [Description("Images are scaled down to fit, never up. 0 = no limit. Downscaling replaces the file: raising a limit later doesn't bring the resolution back.")]
         [MinValue(0), MaxValue(20000)]
         public int Width { get; set; }
 
