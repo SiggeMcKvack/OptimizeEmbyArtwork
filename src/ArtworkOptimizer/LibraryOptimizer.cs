@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,34 +66,36 @@ namespace ArtworkOptimizer
             var ids = _libraryManager.GetItemIds(new InternalItemsQuery { IsVirtualItem = false });
             _logger.Info("Starting{0} over {1} items", run.DryRun ? " DRY RUN" : "", ids.Length);
 
+            int completed = 0;
+            // The tools run single-threaded per image (oxipng mostly), so one item per core keeps the CPU busy.
+            var parallel = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
             try
             {
-                for (int i = 0; i < ids.Length; i++)
+                await Parallel.ForEachAsync(ids, parallel, async (id, ct) =>
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        var item = _libraryManager.GetItemById(ids[i]);
-                        if (item != null) await ProcessItemAsync(item, run, cancellationToken);
+                        var item = _libraryManager.GetItemById(id);
+                        if (item != null) await ProcessItemAsync(item, run, ct);
                     }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
                         throw;
                     }
                     catch (Exception ex)
                     {
-                        run.Result.Failed++;
-                        _logger.ErrorException("Failed to process item {0}", ex, ids[i]);
+                        run.Count(r => r.Failed++);
+                        _logger.ErrorException("Failed to process item {0}", ex, id);
                     }
-                    progress.Report(100.0 * (i + 1) / ids.Length);
-                }
+                    progress.Report(100.0 * Interlocked.Increment(ref completed) / ids.Length);
+                });
             }
             finally
             {
-                var r = run.Result;
+                var totals = run.Result;
                 _logger.Info("{0}: {1} images {2} ({3:N1} MB -> {4:N1} MB), {5} below threshold, {6} already done, {7} skipped, {8} remote (not downloaded yet), {9} failed.",
-                    run.DryRun ? "Dry run finished" : "Finished", r.Optimized, run.DryRun ? "would be optimized" : "optimized",
-                    r.BytesBefore / 1048576.0, r.BytesAfter / 1048576.0, r.BelowThreshold, r.AlreadyDone, r.Skipped, r.Remote, r.Failed);
+                    run.DryRun ? "Dry run finished" : "Finished", totals.Optimized, run.DryRun ? "would be optimized" : "optimized",
+                    totals.BytesBefore / 1048576.0, totals.BytesAfter / 1048576.0, totals.BelowThreshold, totals.AlreadyDone, totals.Skipped, totals.Remote, totals.Failed);
                 if (!run.DryRun) SaveState(run);
             }
             return run.Result;
@@ -104,6 +108,9 @@ namespace ArtworkOptimizer
             {
                 foreach (var image in item.ImageInfos)
                 {
+                    // Items run in parallel and may share a file: only one may work on a given file at a time.
+                    var gate = run.FileGate(image.Path);
+                    await gate.WaitAsync(ct);
                     try
                     {
                         changed |= await ProcessImageAsync(item, image, run, ct);
@@ -114,8 +121,12 @@ namespace ArtworkOptimizer
                     }
                     catch (Exception ex)
                     {
-                        run.Result.Failed++;
+                        run.Count(r => r.Failed++);
                         _logger.ErrorException("Failed to optimize {0} image of {1}: {2}", ex, image.Type, item.Name, image.Path);
+                    }
+                    finally
+                    {
+                        gate.Release();
                     }
                 }
             }
@@ -134,7 +145,7 @@ namespace ArtworkOptimizer
             }
             catch (Exception ex)
             {
-                run.Result.Failed++;
+                run.Count(r => r.Failed++);
                 _logger.ErrorException("Failed to save image info of {0}", ex, item.Name);
             }
         }
@@ -142,14 +153,14 @@ namespace ArtworkOptimizer
         /// <summary>Optimizes one image. Returns true when the item's image info was modified and must be saved.</summary>
         private async Task<bool> ProcessImageAsync(BaseItem item, ItemImageInfo image, Run run, CancellationToken ct)
         {
-            if (!image.IsLocalFile) { run.Result.Remote++; return false; }
+            if (!image.IsLocalFile) { run.Count(r => r.Remote++); return false; }
 
             var file = new FileInfo(image.Path);
             // Replacing a symlink would turn it into a regular file and leave the shared target untouched.
-            if (!file.Exists || file.LinkTarget != null) { run.Result.Skipped++; return false; }
+            if (!file.Exists || file.LinkTarget != null) { run.Count(r => r.Skipped++); return false; }
             string signature = Signature(file);
             // A dry run changes nothing, so a file shared by several items would be evaluated (and counted) repeatedly.
-            if (run.DryRun && !run.DryRunSeen.Add(file.FullName)) { run.Result.AlreadyDone++; return false; }
+            if (run.DryRun && !run.DryRunSeen.TryAdd(file.FullName, 0)) { run.Count(r => r.AlreadyDone++); return false; }
 
             // Reading the header of every file (also done ones) costs a small read per image and run; it's what lets
             // a lowered size limit reach files that were optimized before.
@@ -162,7 +173,7 @@ namespace ArtworkOptimizer
             if (!oversized && run.Processed.TryGetValue(file.FullName, out var done)
                 && (done == signature || (done == ScaledOnly + signature && !run.Options.CompressPng)))
             {
-                run.Result.AlreadyDone++;
+                run.Count(r => r.AlreadyDone++);
                 // Another item may share this file and still carry the pre-optimization date/size.
                 if (run.DryRun || image.DateModified.UtcDateTime == file.LastWriteTimeUtc) return false;
                 SetImageInfo(image, file, header);
@@ -170,7 +181,7 @@ namespace ArtworkOptimizer
             }
 
             string temp = await run.Optimizer.OptimizeAsync(file.FullName, header, maxWidth, run.Options, ct);
-            if (temp == null) { run.Result.Skipped++; return false; }
+            if (temp == null) { run.Count(r => r.Skipped++); return false; }
 
             try
             {
@@ -179,7 +190,7 @@ namespace ArtworkOptimizer
                 // the still-oversized file be re-encoded on every run.
                 if (!oversized && after > before * (1 - run.MinSavings))
                 {
-                    run.Result.BelowThreshold++;
+                    run.Count(r => r.BelowThreshold++);
                     run.Processed[file.FullName] = signature; // not saved in a dry run
                     return false;
                 }
@@ -193,7 +204,7 @@ namespace ArtworkOptimizer
                     if (!file.Exists || Signature(file) != signature)
                     {
                         // Emby (or the user) replaced the image while we worked on it: keep theirs, retry next run.
-                        run.Result.Skipped++;
+                        run.Count(r => r.Skipped++);
                         return false;
                     }
                     ReplaceFile(temp, file.FullName);
@@ -202,13 +213,16 @@ namespace ArtworkOptimizer
                     // A PNG that was only downscaled is marked as such: turning compression on later must still reach it.
                     bool scaledOnly = header.Kind == ImageKind.Png && !run.Options.CompressPng;
                     run.Processed[file.FullName] = (scaledOnly ? ScaledOnly : "") + Signature(file);
-                    if (++run.ReplacedSinceSave >= SaveStateEvery) SaveState(run);
+                    if (Interlocked.Increment(ref run.ReplacedSinceSave) % SaveStateEvery == 0) SaveState(run);
                 }
 
-                run.Result.Optimized++;
-                run.Result.BytesBefore += before;
-                run.Result.BytesAfter += after;
-                run.Result.AddToCategory(category, before, after);
+                run.Count(r =>
+                {
+                    r.Optimized++;
+                    r.BytesBefore += before;
+                    r.BytesAfter += after;
+                    r.AddToCategory(category, before, after);
+                });
                 _logger.Info("{0} {1} [{2}] {3}x{4} -> {5}x{6}, {7:N0} KB -> {8:N0} KB ({9:P0}): {10}",
                     verb, item.Name, image.Type, header.Width, header.Height, newHeader.Width, newHeader.Height,
                     before / 1024.0, after / 1024.0, 1 - (double)after / before, file.FullName);
@@ -256,24 +270,24 @@ namespace ArtworkOptimizer
 
         private static string Signature(FileInfo f) => f.Length + ":" + f.LastWriteTimeUtc.Ticks;
 
-        private Dictionary<string, string> LoadState(string path)
+        private ConcurrentDictionary<string, string> LoadState(string path)
         {
             try
             {
                 if (File.Exists(path))
-                    return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) ?? new Dictionary<string, string>();
+                    return JsonSerializer.Deserialize<ConcurrentDictionary<string, string>>(File.ReadAllText(path)) ?? new ConcurrentDictionary<string, string>();
             }
             catch (Exception ex) when (ex is JsonException || ex is IOException)
             {
                 _logger.ErrorException("Could not read {0}; all images will be re-checked", ex, path);
             }
-            return new Dictionary<string, string>();
+            return new ConcurrentDictionary<string, string>();
         }
 
         private void SaveState(Run run)
         {
-            run.ReplacedSinceSave = 0;
             string path = run.StatePath;
+            lock (run.SaveLock)
             try
             {
                 string tmp = path + ".tmp";
@@ -326,8 +340,20 @@ namespace ArtworkOptimizer
         public PluginConfiguration Options;
         public ImageOptimizer Optimizer;
         public string StatePath;
-        public Dictionary<string, string> Processed;
-        public HashSet<string> DryRunSeen = new HashSet<string>();
+        public ConcurrentDictionary<string, string> Processed;
+        public readonly ConcurrentDictionary<string, byte> DryRunSeen = new ConcurrentDictionary<string, byte>();
         public int ReplacedSinceSave;
+        public readonly object SaveLock = new object();
+        private readonly SemaphoreSlim[] _fileGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+        /// <summary>Updates the counters; items are processed in parallel.</summary>
+        public void Count(Action<RunResult> update)
+        {
+            lock (Result) update(Result);
+        }
+
+        /// <summary>A lock per file path (striped, so memory stays bounded however large the library).</summary>
+        public SemaphoreSlim FileGate(string path) =>
+            _fileGates[(uint)StringComparer.Ordinal.GetHashCode(path ?? "") % (uint)_fileGates.Length];
     }
 }

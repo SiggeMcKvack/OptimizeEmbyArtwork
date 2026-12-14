@@ -95,7 +95,10 @@ namespace ArtworkOptimizer
                         // oxipng drops the alpha channel again if the image turns out fully opaque.
                         input = Temp(".scaled.png");
                         string filter = $"format=rgba,premultiply=inplace=1,scale={size}:flags=lanczos+accurate_rnd+full_chroma_int,unpremultiply=inplace=1";
-                        await RunAsync(_ffmpeg, FfmpegArgs(source, filter, "-c:v", "png", "-compression_level", "9", "-pred", "mixed", input), ct);
+                        // When oxipng follows it recompresses anyway, so ffmpeg only spends time on it when its output is final.
+                        var png = compress ? new[] { "-c:v", "png", "-compression_level", "0", input }
+                                           : new[] { "-c:v", "png", "-compression_level", "9", "-pred", "mixed", input };
+                        await RunAsync(_ffmpeg, FfmpegArgs(source, filter, png), ct);
                     }
                     if (compress)
                     {
@@ -135,6 +138,8 @@ namespace ArtworkOptimizer
             var psi = new ProcessStartInfo(exe) { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
             foreach (var a in args) psi.ArgumentList.Add(a);
             using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start " + exe);
+            // Runs use every core: playback and transcoding must still come first. (Fails if it already exited.)
+            try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
             var stderr = p.StandardError.ReadToEndAsync();
             var stdout = p.StandardOutput.ReadToEndAsync();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
